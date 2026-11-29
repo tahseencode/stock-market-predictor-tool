@@ -1,6 +1,6 @@
 /**
  * MarketPulse Terminal — Application Logic
- * Cyber Amethyst Edition (White, Purple & Neon Green)
+ * Pure White & Amethyst Edition
  */
 
 let activeStockData = null;
@@ -348,7 +348,7 @@ function renderStockData(data) {
   } else {
     returnPill.className = "change-pill negative";
     returnPill.innerHTML = `<i class="fa-solid fa-arrow-trend-down"></i> <span>${data.predicted_return_pct.toFixed(2)}%</span>`;
-    predictedPriceEl.style.color = "var(--magenta-bright)";
+    predictedPriceEl.style.color = "var(--magenta)";
   }
 
   // Prices (5-Day Swing Target)
@@ -359,11 +359,11 @@ function renderStockData(data) {
     if (is5dUp) {
       return5dPill.className = "change-pill";
       return5dPill.innerHTML = `<span>+${data.predicted_5d_return_pct.toFixed(2)}%</span>`;
-      predicted5dPriceEl.style.color = "var(--purple-bright)";
+      predicted5dPriceEl.style.color = "var(--purple-vibrant)";
     } else {
       return5dPill.className = "change-pill negative";
       return5dPill.innerHTML = `<span>${data.predicted_5d_return_pct.toFixed(2)}%</span>`;
-      predicted5dPriceEl.style.color = "var(--magenta-bright)";
+      predicted5dPriceEl.style.color = "var(--magenta)";
     }
   }
 
@@ -413,13 +413,13 @@ function renderStockData(data) {
     consensusBadge.style.color = "var(--neon-green)";
   } else if (score <= -3) {
     consensusBadge.textContent = "Strong Bearish";
-    consensusBadge.style.color = "var(--magenta-bright)";
+    consensusBadge.style.color = "var(--magenta)";
   } else if (score <= -1) {
     consensusBadge.textContent = "Bearish Setup";
-    consensusBadge.style.color = "var(--magenta-bright)";
+    consensusBadge.style.color = "var(--magenta)";
   } else {
     consensusBadge.textContent = "Neutral / Consolidation";
-    consensusBadge.style.color = "var(--purple-bright)";
+    consensusBadge.style.color = "var(--purple-vibrant)";
   }
 
   // Technical Indicators: RSI
@@ -429,10 +429,10 @@ function renderStockData(data) {
     rsiStatus.style.color = "var(--neon-green)";
   } else if (data.rsi > 70) {
     rsiStatus.textContent = "Overbought";
-    rsiStatus.style.color = "var(--magenta-bright)";
+    rsiStatus.style.color = "var(--magenta)";
   } else {
     rsiStatus.textContent = "Neutral";
-    rsiStatus.style.color = "var(--purple-bright)";
+    rsiStatus.style.color = "var(--purple-vibrant)";
   }
 
   // Stochastic Oscillator
@@ -443,10 +443,10 @@ function renderStockData(data) {
       stochStatus.style.color = "var(--neon-green)";
     } else if (data.stoch_k < data.stoch_d && data.stoch_k > 20) {
       stochStatus.textContent = "Bearish Cross";
-      stochStatus.style.color = "var(--magenta-bright)";
+      stochStatus.style.color = "var(--magenta)";
     } else {
       stochStatus.textContent = "Neutral";
-      stochStatus.style.color = "var(--purple-bright)";
+      stochStatus.style.color = "var(--purple-vibrant)";
     }
   }
 
@@ -495,7 +495,7 @@ function renderFilteredChart(chartData, currencySym, timeframe) {
 }
 
 /**
- * Render Chart.js Chart (Cyber Amethyst Edition)
+ * Render Chart.js Chart (Pure White & Amethyst Edition)
  */
 function renderChart(dates, histPrices, sma20, sma50, targetData, volume, currencySym) {
   const canvas = document.getElementById("priceChart");
@@ -506,16 +506,16 @@ function renderChart(dates, histPrices, sma20, sma50, targetData, volume, curren
     priceChartInstance.destroy();
   }
 
-  // Volume Bar Colors: Neon Green for up sessions, Neon Magenta for down sessions
+  // Volume Bar Colors: Green for up sessions, Magenta for down sessions
   const volumeColors = [];
   for (let i = 0; i < histPrices.length - 1; i++) {
     if (i === 0 || histPrices[i] >= histPrices[i - 1]) {
-      volumeColors.push("rgba(0, 255, 102, 0.25)");
+      volumeColors.push("rgba(16, 185, 129, 0.3)");
     } else {
-      volumeColors.push("rgba(255, 42, 109, 0.25)");
+      volumeColors.push("rgba(244, 63, 94, 0.3)");
     }
   }
-  volumeColors.push("rgba(168, 85, 247, 0.35)");
+  volumeColors.push("rgba(124, 58, 237, 0.35)");
 
   priceChartInstance = new Chart(ctx, {
     data: {
@@ -525,14 +525,14 @@ function renderChart(dates, histPrices, sma20, sma50, targetData, volume, curren
           type: "line",
           label: "Close Price",
           data: histPrices,
-          borderColor: "#00ff66",
-          backgroundColor: "rgba(0, 255, 102, 0.07)",
+          borderColor: "#059669",
+          backgroundColor: "rgba(16, 185, 129, 0.08)",
           borderWidth: 2.2,
           fill: true,
           tension: 0.1,
           pointRadius: 0,
           pointHoverRadius: 6,
-          pointHoverBackgroundColor: "#00ff66",
+          pointHoverBackgroundColor: "#059669",
           pointHoverBorderColor: "#ffffff",
           yAxisID: "y",
         },
@@ -540,7 +540,7 @@ function renderChart(dates, histPrices, sma20, sma50, targetData, volume, curren
           type: "line",
           label: "SMA 20",
           data: sma20,
-          borderColor: "#c084fc",
+          borderColor: "#7c3aed",
           borderWidth: 1.6,
           borderDash: [4, 4],
           fill: false,
@@ -552,7 +552,7 @@ function renderChart(dates, histPrices, sma20, sma50, targetData, volume, curren
           type: "line",
           label: "SMA 50",
           data: sma50,
-          borderColor: "#ffffff",
+          borderColor: "#2563eb",
           borderWidth: 1.5,
           borderDash: [6, 4],
           fill: false,
@@ -564,12 +564,12 @@ function renderChart(dates, histPrices, sma20, sma50, targetData, volume, curren
           type: "line",
           label: "Model Target",
           data: targetData,
-          borderColor: "#38bdf8",
+          borderColor: "#0284c7",
           borderWidth: 2.2,
           borderDash: [3, 3],
           fill: false,
           pointRadius: (ctx) => (ctx.dataIndex === dates.length - 1 ? 7 : 0),
-          pointBackgroundColor: "#00ff66",
+          pointBackgroundColor: "#059669",
           pointBorderColor: "#ffffff",
           pointBorderWidth: 2.5,
           yAxisID: "y",
@@ -595,10 +595,10 @@ function renderChart(dates, histPrices, sma20, sma50, targetData, volume, curren
       plugins: {
         legend: { display: false },
         tooltip: {
-          backgroundColor: "rgba(18, 8, 38, 0.96)",
+          backgroundColor: "rgba(15, 23, 42, 0.95)",
           titleColor: "#ffffff",
-          bodyColor: "#e2d9f3",
-          borderColor: "rgba(168, 85, 247, 0.45)",
+          bodyColor: "#f1f5f9",
+          borderColor: "rgba(124, 58, 237, 0.4)",
           borderWidth: 1,
           padding: 12,
           titleFont: { family: "'Plus Jakarta Sans', sans-serif", size: 12, weight: "bold" },
@@ -617,14 +617,14 @@ function renderChart(dates, histPrices, sma20, sma50, targetData, volume, curren
       },
       scales: {
         x: {
-          grid: { color: "rgba(168, 85, 247, 0.1)" },
-          ticks: { color: "#a79bc2", font: { size: 11, family: "'JetBrains Mono', monospace" }, maxTicksLimit: 8 }
+          grid: { color: "rgba(147, 51, 234, 0.08)" },
+          ticks: { color: "#64748b", font: { size: 11, family: "'JetBrains Mono', monospace" }, maxTicksLimit: 8 }
         },
         y: {
           position: "right",
-          grid: { color: "rgba(168, 85, 247, 0.1)" },
+          grid: { color: "rgba(147, 51, 234, 0.08)" },
           ticks: {
-            color: "#ffffff",
+            color: "#334155",
             font: { size: 11, family: "'JetBrains Mono', monospace" },
             callback: (val) => `${currencySym}${formatNumber(val)}`
           }

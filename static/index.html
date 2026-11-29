@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>MarketPulse — Cyber Amethyst Quantitative Terminal</title>
+  <title>MarketPulse — Quantitative Trading Terminal</title>
   
   <!-- Typography & Icons -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -324,7 +324,7 @@
 
               <div class="metric-tile">
                 <span class="metric-tile-label">Price Accuracy (MAPE)</span>
-                <span id="mapeText" class="metric-tile-value" style="color: var(--purple-bright);">1.04%</span>
+                <span id="mapeText" class="metric-tile-value" style="color: var(--purple-vibrant);">1.04%</span>
                 <span class="metric-tile-sub">Average historical variance</span>
               </div>
 
@@ -336,14 +336,14 @@
 
               <div class="metric-tile">
                 <span class="metric-tile-label">Average True Range (ATR)</span>
-                <span id="atrText" class="metric-tile-value" style="color: var(--text-white);">₹32.35</span>
+                <span id="atrText" class="metric-tile-value" style="color: var(--text-primary);">₹32.35</span>
                 <span class="metric-tile-sub">Daily volatility spread</span>
               </div>
             </div>
 
             <!-- Ensemble Specification Strip -->
             <div style="font-size: 11px; color: var(--text-muted); padding-top: 10px; border-top: 1px solid var(--border-subtle);">
-              Architecture: <b style="color: var(--purple-bright);">RandomForest</b> (150 estimators) combined with <b style="color: var(--purple-bright);">GradientBoosting</b> (100 estimators), trained exclusively on stationary return ratios.
+              Architecture: <b style="color: var(--purple-vibrant);">RandomForest</b> (150 estimators) combined with <b style="color: var(--purple-vibrant);">GradientBoosting</b> (100 estimators), trained exclusively on stationary return ratios.
             </div>
           </div>
         </div>
@@ -359,19 +359,19 @@
             <div class="metric-grid-4">
               <div class="metric-tile">
                 <span class="metric-tile-label">Market Capitalization</span>
-                <span id="marketCapText" class="metric-tile-value" style="color: var(--text-white);">--</span>
+                <span id="marketCapText" class="metric-tile-value" style="color: var(--text-primary);">--</span>
                 <span class="metric-tile-sub">Total enterprise equity value</span>
               </div>
 
               <div class="metric-tile">
                 <span class="metric-tile-label">Trailing P/E Ratio</span>
-                <span id="peRatioText" class="metric-tile-value" style="color: var(--purple-bright);">--</span>
+                <span id="peRatioText" class="metric-tile-value" style="color: var(--purple-vibrant);">--</span>
                 <span class="metric-tile-sub">Price to Earnings multiple</span>
               </div>
 
               <div class="metric-tile">
                 <span class="metric-tile-label">Beta (Systematic Risk)</span>
-                <span id="betaText" class="metric-tile-value" style="color: var(--text-white);">--</span>
+                <span id="betaText" class="metric-tile-value" style="color: var(--text-primary);">--</span>
                 <span class="metric-tile-sub">Sensitivity versus benchmark</span>
               </div>
 
@@ -385,8 +385,8 @@
             <!-- 52-Week Range Bar -->
             <div class="range-bar-wrapper">
               <div class="range-bar-labels">
-                <span>52W Low: <b id="low52Text" class="mono-num" style="color: var(--magenta-bright);">--</b></span>
-                <span style="font-weight: 700; color: var(--purple-bright);">52-Week Trading Range</span>
+                <span>52W Low: <b id="low52Text" class="mono-num" style="color: var(--magenta);">--</b></span>
+                <span style="font-weight: 700; color: var(--purple-vibrant);">52-Week Trading Range</span>
                 <span>52W High: <b id="high52Text" class="mono-num" style="color: var(--neon-green);">--</b></span>
               </div>
               <div class="range-bar-track">
@@ -455,9 +455,9 @@
               <div class="metric-tile">
                 <span class="metric-tile-label">
                   <span>Relative Strength Index (RSI 14)</span>
-                  <span id="rsiStatus" class="meta-badge" style="color: var(--neon-green); border-color: rgba(0, 255, 102, 0.3);">Neutral</span>
+                  <span id="rsiStatus" class="meta-badge" style="color: var(--neon-green); border-color: rgba(16, 185, 129, 0.3);">Neutral</span>
                 </span>
-                <span id="rsiValue" class="metric-tile-value" style="color: var(--text-white);">54.2</span>
+                <span id="rsiValue" class="metric-tile-value" style="color: var(--text-primary);">54.2</span>
                 <span class="metric-tile-sub">Oversold &lt;30 · Neutral 30-70 · Overbought &gt;70</span>
               </div>
 
@@ -465,9 +465,9 @@
               <div class="metric-tile">
                 <span class="metric-tile-label">
                   <span>Stochastic Oscillator (%K / %D)</span>
-                  <span id="stochStatus" class="meta-badge" style="color: var(--purple-bright); border-color: var(--purple-border);">Bullish</span>
+                  <span id="stochStatus" class="meta-badge" style="color: var(--purple-vibrant); border-color: var(--purple-border);">Bullish</span>
                 </span>
-                <span id="stochValue" class="metric-tile-value" style="color: var(--text-white);">72.4 / 68.1</span>
+                <span id="stochValue" class="metric-tile-value" style="color: var(--text-primary);">72.4 / 68.1</span>
                 <span class="metric-tile-sub">Fast momentum crossover confirmation</span>
               </div>
 
@@ -475,7 +475,7 @@
               <div class="metric-tile">
                 <span class="metric-tile-label">20-Day Swing Extremes</span>
                 <div style="display: flex; justify-content: space-between; margin-top: 4px;">
-                  <span style="font-size: 12px; color: var(--magenta-bright);">High: <b id="swingHigh20d" class="mono-num">--</b></span>
+                  <span style="font-size: 12px; color: var(--magenta);">High: <b id="swingHigh20d" class="mono-num">--</b></span>
                   <span style="font-size: 12px; color: var(--neon-green);">Low: <b id="swingLow20d" class="mono-num">--</b></span>
                 </div>
               </div>
@@ -493,8 +493,8 @@
                 <span id="consensusBadge" class="metric-tile-value" style="font-size: 16px; color: var(--neon-green);">Bullish Setup</span>
                 <div style="display: flex; gap: 12px; margin-top: 8px; font-size: 12px;">
                   <span style="color: var(--neon-green); font-weight: 700;"><span id="bullishCount">0</span> Buy</span>
-                  <span style="color: var(--purple-bright); font-weight: 700;"><span id="neutralCount">0</span> Neutral</span>
-                  <span style="color: var(--magenta-bright); font-weight: 700;"><span id="bearishCount">0</span> Sell</span>
+                  <span style="color: var(--purple-vibrant); font-weight: 700;"><span id="neutralCount">0</span> Neutral</span>
+                  <span style="color: var(--magenta); font-weight: 700;"><span id="bearishCount">0</span> Sell</span>
                 </div>
               </div>
             </div>
@@ -558,7 +558,7 @@
     <!-- Institutional Market Reality Disclosure Footer -->
     <footer class="app-footer">
       <div class="footer-disclosure-title">
-        <i class="fa-solid fa-shield" style="color: var(--purple-bright);"></i>
+        <i class="fa-solid fa-shield" style="color: var(--purple-vibrant);"></i>
         <span>Market Mechanics & Quantitative Model Disclosure</span>
       </div>
       <p>
