@@ -1,33 +1,48 @@
-# 📈 QuantPulse AI - Quantitative Stock Predictor (US & Indian Markets)
+# 📈 QuantPulse AI
 
-A production-grade quantitative stock prediction and analysis platform powered by **Ensemble Machine Learning** (`RandomForestRegressor` + `GradientBoostingRegressor`) and stationary multi-factor technical indicators. Features a **modern interactive Web Dashboard (FastAPI + Chart.js)** with seamless native support for both **US Markets (NYSE, NASDAQ, S&P 500)** and **Indian Markets (NSE, BSE, NIFTY 50, SENSEX)**.
+**A stock prediction and analysis tool for US and Indian markets, with a web dashboard, a CLI, and a built-in AI analyst.**
 
----
+QuantPulse pulls market data, builds stationary technical features, and runs an ensemble of `RandomForestRegressor` and `GradientBoostingRegressor` models to estimate the next-session close and a 5-day swing target, each with a 95% confidence range. You can use it from a dark-mode web dashboard (FastAPI + Chart.js), straight from the terminal, or through a chat interface.
 
-## 🖥️ Modern Web Frontend Dashboard
+Supports **US markets** (NYSE, NASDAQ, S&P 500) and **Indian markets** (NSE, BSE, NIFTY 50, SENSEX).
 
-The tool includes a sleek, dark-mode institutional trading web application:
-- **Interactive Multi-Market Search**: Auto-complete and auto-detection for Indian and US tickers.
-- **Multi-Timeframe Charting (Chart.js)**: Toggle between `1M`, `3M`, `6M`, `1Y`, and `ALL` historical sessions with SMA 20, SMA 50, underlaid volume bars, and next-session forecast targets.
-- **Dual Forecast Horizons**: Generates both a **1-Day Next Close Target** and a **5-Day Swing Target** with 95% Confidence Corridors ($1.96 \times \text{ATR}$).
-- **Key Fundamentals & Valuation**: Live Market Cap (₹ Lakh Cr / $ Trillion), P/E Ratio, 52-Week Range Bar with dynamic price position slider, Beta, and Dividend Yield.
-- **Technical Indicator Matrix**: RSI (14-day) with overbought/oversold meters, Stochastic Oscillator (%K, %D), Daily ATR, Volatility %, and Pivot Point Ladder (R2, R1, Pivot, S1, S2).
-- **Consensus Indicator Score**: Visual tally of bullish, neutral, and bearish signals across Moving Averages and Oscillators.
-- **High-Speed In-Memory Caching**: 5-minute TTL cache ensures sub-5ms instant responses on repeat queries.
-- **Embedded AI Financial Analyst**: Integrated conversational drawer powered by Google Gemini (or local quantitative analyst) to ask questions, analyze valuations, explain forecasts, and compute dynamic stop-loss levels.
+<!-- Add a screenshot of the dashboard here, e.g. ![QuantPulse dashboard](docs/dashboard.png) -->
 
 ---
 
-## ⚠️ Important Mathematical & Market Reality
+## ✨ Features
 
-> **Can any algorithm guarantee 100% price prediction accuracy?**
+- **Multi-market search**: autocomplete and auto-detection for Indian and US tickers (Indian symbols get `.NS` appended automatically and show prices in ₹; US symbols show $).
+- **Interactive charts**: switch between `1M`, `3M`, `6M`, `1Y` and `ALL`, with SMA 20, SMA 50, volume bars and the next-session forecast plotted on the same chart.
+- **Two forecast horizons**: a **1-day next close target** and a **5-day swing target**, each with a 95% confidence corridor ($1.96 \times \text{ATR}$).
+- **Fundamentals at a glance**: market cap (₹ Lakh Cr / $ Trillion), P/E ratio, beta, dividend yield, and a 52-week range bar showing where the current price sits.
+- **Technical indicators**: RSI (14) with overbought/oversold zones, Stochastic Oscillator (%K, %D), daily ATR, volatility %, and a pivot point ladder (R2, R1, Pivot, S1, S2).
+- **Consensus score**: a quick tally of bullish, neutral and bearish signals across moving averages and oscillators.
+- **Response caching**: results are cached in memory for 5 minutes, so repeat lookups come back almost instantly.
+- **AI analyst chat**: a chat drawer in the dashboard (and a terminal chat mode) powered by Google Gemini, with a local quantitative fallback, for asking about valuation, explaining a forecast, or working out stop-loss levels.
+
+---
+
+## 🧠 How it works
+
+1. **Data**: historical prices and fundamentals are fetched from Yahoo Finance through `yfinance`, so they can be delayed and are only as good as that source.
+2. **Features**: the model trains on *stationary* features (returns, ratios and normalized indicators) rather than raw prices. Raw prices are non-stationary, and predicting them directly is a common way to end up with a model that looks accurate but is really just echoing yesterday's close.
+3. **Models**: a Random Forest and a Gradient Boosting regressor are trained and combined into an ensemble prediction.
+4. **Output**: the ensemble gives an expected price, and ATR-based bands give a 95% trading range around it.
+
+---
+
+## ⚠️ Read this before trusting any prediction
+
+> **Can any algorithm guarantee accurate price prediction? No.**
 >
-> **No.** In financial mathematics and economic theory (the *Efficient Market Hypothesis* and *Random Walk Theory*), stock price movements are stochastic processes influenced by unpredictable future events: unexpected earnings results, central bank interest rate decisions (RBI / US Federal Reserve), geopolitical shifts, macroeconomic shocks, and human sentiment.
+> Under the *Efficient Market Hypothesis* and *Random Walk Theory*, price moves are largely driven by things nobody can forecast: earnings surprises, central bank decisions (RBI, US Federal Reserve), geopolitical events, macro shocks and plain human sentiment.
 >
-> Any model that claims "100% accuracy" is either suffering from severe data leakage (e.g. predicting $P_t$ as $P_{t+1}$ on non-stationary price data) or overfitting historical noise.
+> A model that claims "100% accuracy" is almost always suffering from data leakage or overfitting to historical noise.
 >
-> **What professional quantitative systems actually do:**
-> - Rather than making single dogmatic guesses, institutional quantitative algorithms focus on **statistical edge** (55%–65% directional win rates), **expected price value**, **95% confidence corridors (trading ranges)**, and **asymmetric risk-to-reward ratios**.
+> What serious quantitative work aims for instead is a small **statistical edge**, an **expected value**, a **confidence range**, and a sensible **risk-to-reward ratio**, not a single confident guess.
+
+QuantPulse is built in that spirit. Treat the forecasts as one input among many, not as a signal to trade on.
 
 ---
 
@@ -38,50 +53,57 @@ The tool includes a sleek, dark-mode institutional trading web application:
 git clone https://github.com/tahseencode/stock-market-predictor-tool.git
 cd stock-market-predictor-tool
 
+# (Recommended) create a virtual environment
+python -m venv venv
+source venv/bin/activate      # on Windows: venv\Scripts\activate
+
 # Install dependencies
 pip install -r requirements.txt
 ```
 
+### Optional: enable the Gemini analyst
+
+The AI chat works without any setup using the local quantitative analyst. To use Google Gemini instead, add your API key as an environment variable:
+
+```bash
+export GEMINI_API_KEY="your-key-here"   # on Windows (PowerShell): $env:GEMINI_API_KEY="your-key-here"
+```
+
+<!-- Confirm the exact variable name used in ai.py / app.py and update the line above if it differs. -->
+
+Never commit your key to the repo.
+
 ---
 
-## 🚀 How to Run
+## 🚀 Usage
 
-### 1. Launch the Web Frontend Dashboard (Recommended)
-
-Start the local web server:
+### 1. Web dashboard (recommended)
 
 ```bash
 python app.py
 ```
 
-Then open your browser at **[http://localhost:8000](http://localhost:8000)**.
+Then open **[http://localhost:8000](http://localhost:8000)** in your browser.
 
----
+### 2. CLI analysis
 
-### 2. Direct CLI Analysis (Instant Output)
-
-Analyze any Indian or US stock directly from your terminal:
+Get a full analysis for any ticker or company name straight in your terminal:
 
 ```bash
-# Indian Stocks (auto-appends .NS and uses ₹ INR)
+# Indian stocks (auto-appends .NS, prices in ₹)
 python ai.py --ticker "Reliance"
 python ai.py --ticker "TCS"
 python ai.py --ticker "Tata Motors"
-python ai.py --ticker "Tata Steel"
-python ai.py --ticker "BEL"
 python ai.py --ticker "NIFTY 50"
 
-# US Stocks (uses $ USD)
+# US stocks (prices in $)
 python ai.py --ticker "Apple"
-python ai.py --ticker "Tesla"
 python ai.py --ticker "NVDA"
 python ai.py --ticker "BRK.B"
 python ai.py --ticker "S&P 500"
 ```
 
----
-
-### 3. Interactive Terminal Chatbot Mode
+### 3. Terminal chatbot
 
 ```bash
 python ai.py
@@ -89,22 +111,48 @@ python ai.py
 
 ---
 
-## ⚙️ Project Architecture
+## 🔌 API
+
+The dashboard talks to these FastAPI endpoints, which you can also call directly:
+
+| Endpoint | Purpose |
+| --- | --- |
+| `/api/predict` | Forecasts, indicators and fundamentals for a ticker |
+| `/api/chat` | Ask the AI analyst a question |
+| `/api/search` | Ticker and company-name autocomplete |
+
+FastAPI also serves interactive docs at `http://localhost:8000/docs` while the server is running.
+
+---
+
+## ⚙️ Project structure
 
 ```text
 stock-market-predictor-tool/
-├── app.py              # FastAPI server, in-memory caching & REST API (/api/predict, /api/chat, /api/search)
-├── ai.py               # Core quantitative engine, stationary feature engineering, ensemble ML & fundamentals
+├── app.py              # FastAPI server, in-memory caching and REST API
+├── ai.py               # Prediction engine: feature engineering, ensemble ML, fundamentals, CLI
 ├── requirements.txt    # Python dependencies
-├── README.md           # Documentation & mathematical disclosure
+├── README.md           # You are here
 └── static/
-    ├── index.html      # Responsive single-page web dashboard (Tailwind + Chart.js)
-    ├── style.css       # Dark-mode institutional trading UI theme
-    └── app.js          # Multi-timeframe chart, autocomplete, fundamentals & AI chat drawer
+    ├── index.html      # Single-page dashboard (Tailwind + Chart.js)
+    ├── style.css       # Dark-mode trading UI theme
+    └── app.js          # Charts, autocomplete, fundamentals and chat drawer
 ```
+
+---
+
+## 🧰 Built with
+
+Python · FastAPI · scikit-learn · pandas · yfinance · Chart.js · Tailwind CSS · Google Gemini
+
+---
+
+## 🤝 Contributing
+
+Issues and pull requests are welcome. If you're planning something big, like a new model or a new data source, open an issue first so we can talk it through.
 
 ---
 
 ## 🛡️ Disclaimer
 
-This tool is created for educational, research, and algorithmic analysis purposes only. It does not constitute personal financial, investment, or trading advice. Always conduct your own due diligence and apply strict capital risk management.
+QuantPulse AI is for educational and research purposes only. It is not financial, investment or trading advice. Markets carry real risk, so do your own research and only risk what you can afford to lose.
