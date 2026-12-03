@@ -81,12 +81,26 @@ const chatHistory = document.getElementById("chatHistory");
 const chatForm = document.getElementById("chatForm");
 const chatInput = document.getElementById("chatInput");
 
+// Crypto Elements
+let cryptoChartInstance = null;
+let cryptoLoadedOnce = false;
+const cryptoForm = document.getElementById("cryptoForm");
+const cryptoInput = document.getElementById("cryptoInput");
+const cryptoDays = document.getElementById("cryptoDays");
+const cryptoPredictBtn = document.getElementById("cryptoPredictBtn");
+const cryptoErrorBanner = document.getElementById("cryptoErrorBanner");
+const cryptoErrorMessage = document.getElementById("cryptoErrorMessage");
+const cryptoLoadingState = document.getElementById("cryptoLoadingState");
+const cryptoResults = document.getElementById("cryptoResults");
+
 /**
  * Initialize Application
  */
 document.addEventListener("DOMContentLoaded", () => {
   fetchSystemStatus();
+  setupModeSwitcher();
   setupEventListeners();
+  setupCryptoListeners();
   setupTabNavigation();
   setupKeyboardShortcuts();
 
@@ -759,4 +773,317 @@ function formatMarkdown(text) {
     .replace(/\*\*(.*?)\*\*/g, "<b>$1</b>")
     .replace(/\*(.*?)\*/g, "<i>$1</i>")
     .replace(/\n/g, "<br>");
+}
+
+/* ==========================================================================
+   Mode Switcher & Crypto Charts Integration
+   ========================================================================== */
+
+function setupModeSwitcher() {
+  const modeBtns = document.querySelectorAll(".mode-btn");
+  const equitiesView = document.getElementById("equitiesView");
+  const cryptoView = document.getElementById("cryptoView");
+
+  modeBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      modeBtns.forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+
+      const mode = btn.getAttribute("data-mode");
+      if (mode === "crypto") {
+        equitiesView.classList.remove("active");
+        cryptoView.classList.add("active");
+        if (!cryptoLoadedOnce) {
+          cryptoLoadedOnce = true;
+          analyzeCrypto(cryptoInput.value.trim() || "BTC", cryptoDays.value);
+        } else if (cryptoChartInstance) {
+          cryptoChartInstance.resize();
+        }
+      } else {
+        cryptoView.classList.remove("active");
+        equitiesView.classList.add("active");
+        if (priceChartInstance) {
+          priceChartInstance.resize();
+        }
+      }
+    });
+  });
+}
+
+function setupCryptoListeners() {
+  if (!cryptoForm) return;
+
+  cryptoForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const sym = cryptoInput.value.trim() || "BTC";
+    analyzeCrypto(sym, cryptoDays.value);
+  });
+
+  cryptoDays.addEventListener("change", () => {
+    const sym = cryptoInput.value.trim() || "BTC";
+    analyzeCrypto(sym, cryptoDays.value);
+  });
+
+  document.querySelectorAll(".crypto-chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      document.querySelectorAll(".crypto-chip").forEach((c) => c.classList.remove("active"));
+      chip.classList.add("active");
+      const coin = chip.getAttribute("data-coin");
+      cryptoInput.value = coin;
+      analyzeCrypto(coin, cryptoDays.value);
+    });
+  });
+}
+
+async function analyzeCrypto(symbol, days = 7) {
+  cryptoLoadingState.style.display = "flex";
+  cryptoResults.style.display = "none";
+  cryptoErrorBanner.style.display = "none";
+  cryptoPredictBtn.disabled = true;
+  cryptoPredictBtn.style.opacity = "0.6";
+
+  try {
+    const res = await fetch(`/api/crypto/${encodeURIComponent(symbol)}?days=${encodeURIComponent(days)}`);
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.detail || `Unable to load crypto data for "${symbol}".`);
+    }
+
+    renderCryptoData(data, days);
+    cryptoResults.style.display = "flex";
+  } catch (err) {
+    cryptoErrorMessage.textContent = err.message || "Network error while fetching crypto forecast.";
+    cryptoErrorBanner.style.display = "flex";
+  } finally {
+    cryptoLoadingState.style.display = "none";
+    cryptoPredictBtn.disabled = false;
+    cryptoPredictBtn.style.opacity = "1";
+  }
+}
+
+function formatCryptoPrice(n) {
+  const num = Number(n);
+  if (isNaN(num)) return "$0.00";
+  return "$" + num.toLocaleString(undefined, {
+    minimumFractionDigits: num < 1 ? 4 : 2,
+    maximumFractionDigits: num < 1 ? 6 : 2,
+  });
+}
+
+function renderCryptoData(d, days) {
+  const pctClass = d.predicted_change_pct > 0.5 ? "val-up" : d.predicted_change_pct < -0.5 ? "val-down" : "val-flat";
+  const sign = d.predicted_change_pct > 0 ? "+" : "";
+
+  document.getElementById("cryptoTitle").textContent = `${d.name || d.symbol} (${d.symbol})`;
+  document.getElementById("cryptoLastPrice").textContent = formatCryptoPrice(d.last_price);
+
+  const horizonLabel = document.getElementById("cryptoHorizonLabel");
+  horizonLabel.textContent = `Predicted ${days}-Day Change`;
+
+  const predChangeEl = document.getElementById("cryptoPredChange");
+  predChangeEl.textContent = `${sign}${d.predicted_change_pct.toFixed(2)}%`;
+  predChangeEl.className = `metric-tile-value ${pctClass}`;
+
+  document.getElementById("cryptoDirAcc").textContent = `${d.backtest_direction_accuracy_pct}%`;
+  document.getElementById("cryptoMape").textContent = `${d.backtest_1d_mape_pct}%`;
+  document.getElementById("cryptoDisclaimer").textContent = d.disclaimer || "";
+
+  const signalPill = document.getElementById("cryptoSignalPill");
+  document.getElementById("cryptoSignalText").textContent = d.signal;
+  signalPill.className = "signal-pill";
+  if (d.signal.includes("SELL")) signalPill.classList.add("bearish");
+  else if (d.signal.includes("HOLD") || d.signal.includes("NEUTRAL")) signalPill.classList.add("neutral");
+
+  // Render Forecast Table
+  const tbody = document.getElementById("cryptoForecastBody");
+  tbody.innerHTML = "";
+  d.forecast.forEach((f) => {
+    const chg = ((f.price / d.last_price) - 1) * 100;
+    const chgCls = chg > 0.5 ? "up" : chg < -0.5 ? "down" : "flat";
+    const chgStr = `${chg > 0 ? "+" : ""}${chg.toFixed(2)}%`;
+
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td>${escapeHtml(f.date)}</td>
+      <td>${formatCryptoPrice(f.price)}</td>
+      <td>${formatCryptoPrice(f.low)}</td>
+      <td>${formatCryptoPrice(f.high)}</td>
+      <td class="${chgCls}">${chgStr}</td>
+    `;
+    tbody.appendChild(tr);
+  });
+
+  renderCryptoChart(d);
+}
+
+function renderCryptoChart(d) {
+  const canvas = document.getElementById("cryptoChart");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+
+  if (cryptoChartInstance) {
+    cryptoChartInstance.destroy();
+  }
+
+  const H = d.history.length;
+  const F = d.forecast.length;
+  const pad = (n) => new Array(n).fill(null);
+  const lastClose = d.history[H - 1].close;
+
+  const labels = [...d.history.map((p) => p.date), ...d.forecast.map((p) => p.date)];
+  const histClose = [...d.history.map((p) => p.close), ...pad(F)];
+  const sma20 = [...d.history.map((p) => p.sma20), ...pad(F)];
+  const sma50 = [...d.history.map((p) => p.sma50), ...pad(F)];
+  const volume = [...d.history.map((p) => p.volume), ...pad(F)];
+
+  const fcLine = [...pad(H - 1), lastClose, ...d.forecast.map((p) => p.price)];
+  const upperBand = [...pad(H - 1), lastClose, ...d.forecast.map((p) => p.high)];
+  const lowerBand = [...pad(H - 1), lastClose, ...d.forecast.map((p) => p.low)];
+
+  const volColors = d.history.map((p, i) =>
+    i === 0 || p.close >= d.history[i - 1].close ? "rgba(16, 185, 129, 0.25)" : "rgba(244, 63, 94, 0.25)"
+  ).concat(pad(F).map(() => "rgba(124, 58, 237, 0.2)"));
+
+  cryptoChartInstance = new Chart(ctx, {
+    data: {
+      labels,
+      datasets: [
+        {
+          type: "line",
+          label: "Close Price",
+          data: histClose,
+          borderColor: "#059669",
+          backgroundColor: "rgba(16, 185, 129, 0.08)",
+          borderWidth: 2.2,
+          fill: true,
+          tension: 0.15,
+          pointRadius: 0,
+          pointHoverRadius: 5,
+          yAxisID: "y",
+        },
+        {
+          type: "line",
+          label: "SMA 20",
+          data: sma20,
+          borderColor: "#a855f7",
+          borderWidth: 1.4,
+          borderDash: [4, 4],
+          fill: false,
+          pointRadius: 0,
+          tension: 0.15,
+          yAxisID: "y",
+        },
+        {
+          type: "line",
+          label: "SMA 50",
+          data: sma50,
+          borderColor: "#2563eb",
+          borderWidth: 1.4,
+          borderDash: [6, 4],
+          fill: false,
+          pointRadius: 0,
+          tension: 0.15,
+          yAxisID: "y",
+        },
+        {
+          type: "line",
+          label: "95% Upper Bound",
+          data: upperBand,
+          borderColor: "rgba(124, 58, 237, 0.35)",
+          backgroundColor: "rgba(124, 58, 237, 0.08)",
+          borderWidth: 1,
+          fill: "+1",
+          pointRadius: 0,
+          tension: 0.2,
+          yAxisID: "y",
+        },
+        {
+          type: "line",
+          label: "95% Lower Bound",
+          data: lowerBand,
+          borderColor: "rgba(124, 58, 237, 0.35)",
+          borderWidth: 1,
+          fill: false,
+          pointRadius: 0,
+          tension: 0.2,
+          yAxisID: "y",
+        },
+        {
+          type: "line",
+          label: "Forecast Target",
+          data: fcLine,
+          borderColor: "#7c3aed",
+          borderWidth: 2.5,
+          borderDash: [5, 4],
+          fill: false,
+          pointRadius: (c) => (c.dataIndex >= H ? 4 : 0),
+          pointBackgroundColor: "#059669",
+          pointBorderColor: "#ffffff",
+          pointBorderWidth: 1.5,
+          tension: 0.2,
+          yAxisID: "y",
+        },
+        {
+          type: "bar",
+          label: "Volume",
+          data: volume,
+          backgroundColor: volColors,
+          borderWidth: 0,
+          yAxisID: "yVolume",
+          barPercentage: 0.6,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: "rgba(15, 23, 42, 0.95)",
+          titleColor: "#ffffff",
+          bodyColor: "#f1f5f9",
+          borderColor: "rgba(124, 58, 237, 0.4)",
+          borderWidth: 1,
+          padding: 12,
+          titleFont: { family: "'Plus Jakarta Sans', sans-serif", size: 12, weight: "bold" },
+          bodyFont: { family: "'JetBrains Mono', monospace", size: 12 },
+          callbacks: {
+            label: function (context) {
+              const val = context.raw;
+              if (val === null || val === undefined) return null;
+              if (context.dataset.label === "Volume") {
+                return `Volume: ${Number(val).toLocaleString()}`;
+              }
+              return `${context.dataset.label}: ${formatCryptoPrice(val)}`;
+            },
+          },
+        },
+      },
+      scales: {
+        x: {
+          grid: { color: "rgba(147, 51, 234, 0.08)" },
+          ticks: { color: "#64748b", font: { size: 11, family: "'JetBrains Mono', monospace" }, maxTicksLimit: 9 },
+        },
+        y: {
+          position: "right",
+          grid: { color: "rgba(147, 51, 234, 0.08)" },
+          ticks: {
+            color: "#334155",
+            font: { size: 11, family: "'JetBrains Mono', monospace" },
+            callback: (val) => formatCryptoPrice(val),
+          },
+        },
+        yVolume: {
+          position: "left",
+          display: false,
+          max: () => {
+            const vals = volume.filter((v) => v !== null && !isNaN(v));
+            return vals.length ? Math.max(...vals) * 4.5 : 1000;
+          },
+        },
+      },
+    },
+  });
 }

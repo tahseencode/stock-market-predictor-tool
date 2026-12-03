@@ -1289,6 +1289,104 @@ html, body {
 }
 
 /* ----------------------------------------------------
+   Mode Switcher & Crypto Charts Integration
+   ---------------------------------------------------- */
+.mode-switcher {
+  display: inline-flex;
+  align-items: center;
+  background-color: #f1f5f9;
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-md);
+  padding: 3px;
+  gap: 4px;
+}
+
+.mode-btn {
+  padding: 7px 14px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  transition: all 0.15s ease;
+}
+
+.mode-btn:hover {
+  color: var(--purple-vibrant);
+}
+
+.mode-btn.active {
+  background-color: #ffffff;
+  color: var(--purple-deep);
+  box-shadow: var(--shadow-sm);
+}
+
+.mode-btn.active i {
+  color: var(--neon-green);
+}
+
+.view-panel {
+  display: none;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.view-panel.active {
+  display: flex;
+}
+
+.crypto-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.crypto-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.crypto-table th,
+.crypto-table td {
+  padding: 11px 14px;
+  text-align: right;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.crypto-table th:first-child,
+.crypto-table td:first-child {
+  text-align: left;
+  font-weight: 600;
+}
+
+.crypto-table th {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--purple-vibrant);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.crypto-table td {
+  font-family: var(--font-mono);
+  color: var(--text-primary);
+}
+
+.crypto-table td.up { color: var(--neon-green); font-weight: 700; }
+.crypto-table td.down { color: var(--magenta); font-weight: 700; }
+.crypto-table td.flat { color: var(--amber); font-weight: 700; }
+
+.val-up { color: var(--neon-green) !important; }
+.val-down { color: var(--magenta) !important; }
+.val-flat { color: var(--purple-vibrant) !important; }
+
+/* ----------------------------------------------------
    Responsive Adjustments
    ---------------------------------------------------- */
 @media (max-width: 900px) {

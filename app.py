@@ -18,7 +18,7 @@ from pydantic import BaseModel
 import requests
 import uvicorn
 
-# Import quantitative prediction engine from ai.py
+# Import quantitative prediction engine from ai.py and crypto.py
 from ai import (
     resolve_ticker,
     predict_stock,
@@ -26,6 +26,11 @@ from ai import (
     init_gemini,
     ask_gemini,
     get_currency_symbol
+)
+from crypto import (
+    predict_crypto,
+    resolve_crypto_symbol,
+    CRYPTO_ALIASES
 )
 
 app = FastAPI(
@@ -75,7 +80,11 @@ def get_status():
         "status": "online",
         "gemini_connected": has_gemini,
         "engine": "Ensemble ML (Random Forest + Gradient Boosting)",
-        "markets": ["US (NYSE / NASDAQ / S&P 500)", "India (NSE / BSE / NIFTY 50 / SENSEX)"]
+        "markets": [
+            "US (NYSE / NASDAQ / S&P 500)",
+            "India (NSE / BSE / NIFTY 50 / SENSEX)",
+            "Crypto (BTC, ETH, SOL, BNB, XRP, DOGE)"
+        ]
     }
 
 @app.get("/api/search")
@@ -190,6 +199,45 @@ def api_predict(
         "data": result,
         "cached": False
     }
+
+
+@app.get("/api/crypto/{symbol}")
+def api_crypto(
+    symbol: str,
+    days: int = Query(7, ge=1, le=30, description="Forecast horizon in days (1-30)")
+):
+    """
+    Resolves a cryptocurrency symbol or name (e.g., BTC, ETH, SOL, bitcoin),
+    downloads daily historical data, trains the ensemble model, and returns
+    historical chart series plus a multi-day forecast with confidence bounds.
+    """
+    resolved = resolve_crypto_symbol(symbol)
+    if not resolved:
+        raise HTTPException(status_code=400, detail=f"Invalid crypto symbol '{symbol}'.")
+
+    cache_key = f"CRYPTO_{resolved.upper()}_{days}"
+    now = time.time()
+    with cache_lock:
+        if cache_key in PREDICTION_CACHE:
+            cached_time, cached_data = PREDICTION_CACHE[cache_key]
+            if now - cached_time < CACHE_TTL_SECONDS:
+                return cached_data
+
+    result = predict_crypto(resolved, days=days)
+    if not result:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Could not retrieve sufficient market data for '{resolved}'. Try BTC, ETH, SOL, BNB, or XRP."
+        )
+
+    with cache_lock:
+        PREDICTION_CACHE[cache_key] = (now, result)
+        if len(PREDICTION_CACHE) > 200:
+            oldest = sorted(PREDICTION_CACHE.keys(), key=lambda k: PREDICTION_CACHE[k][0])[:50]
+            for ok in oldest:
+                del PREDICTION_CACHE[ok]
+
+    return result
 
 @app.post("/api/chat")
 def api_chat(req: ChatRequest):
