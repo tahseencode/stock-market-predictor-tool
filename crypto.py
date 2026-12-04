@@ -10,9 +10,8 @@ from typing import Dict, Any, Optional, List
 import numpy as np
 import pandas as pd
 import yfinance as yf
-from sklearn.ensemble import RandomForestRegressor, GradientBoostingRegressor
 
-from ai import calculate_technical_indicators
+from ai import calculate_technical_indicators, train_and_predict_ensemble, FEATURE_COLS
 
 CRYPTO_ALIASES: Dict[str, str] = {
     "btc": "BTC-USD",
@@ -66,14 +65,6 @@ CRYPTO_ALIASES: Dict[str, str] = {
     "bch": "BCH-USD",
     "bitcoin cash": "BCH-USD",
 }
-
-FEATURE_COLS: List[str] = [
-    "ret_1d", "ret_3d", "ret_5d", "ret_10d",
-    "sma_10_ratio", "sma_20_ratio", "sma_50_ratio", "sma_200_ratio",
-    "rsi_14", "macd_line_ratio", "macd_signal_ratio", "macd_hist_ratio",
-    "bb_pct_b", "bb_bandwidth", "atr_ratio", "vol_20",
-    "volume_ratio", "intraday_spread",
-]
 
 
 def resolve_crypto_symbol(query: str) -> Optional[str]:
@@ -129,49 +120,21 @@ def predict_crypto(query: str, days: int = 7) -> Optional[Dict[str, Any]]:
             return None
 
     df = calculate_technical_indicators(hist)
-    clean_df = df.dropna(subset=FEATURE_COLS + ["target_return"]).copy()
-    if len(clean_df) < 30:
+
+    ens_1d = train_and_predict_ensemble(df, FEATURE_COLS, target_col="target_return")
+    if not ens_1d:
         return None
 
-    X = clean_df[FEATURE_COLS]
-    y = clean_df["target_return"]
+    direction_acc = ens_1d["directional_hit_rate"]
+    mape = ens_1d["mape"]
+    base_daily_ret = float(np.clip(ens_1d["pred_return"], -0.10, 0.10))
 
-    split_idx = int(len(clean_df) * 0.8)
-    X_train, X_test = X.iloc[:split_idx], X.iloc[split_idx:]
-    y_train, y_test = y.iloc[:split_idx], y.iloc[split_idx:]
-
-    rf = RandomForestRegressor(
-        n_estimators=150,
-        max_depth=5,
-        min_samples_leaf=4,
-        random_state=42,
-        n_jobs=-1,
-    )
-    gbr = GradientBoostingRegressor(
-        n_estimators=100,
-        learning_rate=0.03,
-        max_depth=3,
-        subsample=0.8,
-        random_state=42,
-    )
-
-    rf.fit(X_train, y_train)
-    gbr.fit(X_train, y_train)
-
-    test_pred = 0.5 * rf.predict(X_test) + 0.5 * gbr.predict(X_test)
-    direction_acc = float((np.sign(y_test) == np.sign(test_pred)).mean() * 100.0)
-
-    test_actual = clean_df["Close"].iloc[split_idx:].values
-    test_prev = test_actual / (1.0 + y_test.values)
-    test_pred_px = test_prev * (1.0 + test_pred)
-    mape = float(np.mean(np.abs((test_actual - test_pred_px) / test_actual)) * 100.0)
-
-    # Next 1-day expected return from latest observation
-    latest_X = df[FEATURE_COLS].iloc[-1:]
-    base_daily_ret = float(0.5 * rf.predict(latest_X)[0] + 0.5 * gbr.predict(latest_X)[0])
-
-    # Clip extreme single-day predictions to realistic bounds
-    base_daily_ret = float(np.clip(base_daily_ret, -0.12, 0.12))
+    # Direct 5-day horizon anchor for better multi-day calibration
+    ens_5d = train_and_predict_ensemble(df, FEATURE_COLS, target_col="target_return_5d")
+    direct_5d_daily = None
+    if ens_5d:
+        direct_5d_ret = float(np.clip(ens_5d["pred_return"], -0.35, 0.35))
+        direct_5d_daily = (1.0 + direct_5d_ret) ** (1.0 / 5.0) - 1.0
 
     last_price = float(df["Close"].iloc[-1])
     latest_rsi = float(df["rsi_14"].iloc[-1])
@@ -179,15 +142,16 @@ def predict_crypto(query: str, days: int = 7) -> Optional[Dict[str, Any]]:
     # Crypto trades 365 days/year
     latest_vol = float(df["ret_1d"].rolling(20).std().iloc[-1] * np.sqrt(365) * 100.0)
 
-    # Multi-day horizon projection with mean-reversion damping & sqrt(h) ATR corridor
+    # Multi-day horizon projection blending 1-day signal, 5-day structural drift & sqrt(h) ATR corridor
     last_date = pd.to_datetime(df.index[-1])
-    mean_hist_ret = float(np.clip(y_train.mean(), -0.01, 0.01))
+    mean_hist_ret = float(np.clip(ens_1d["mean_train_return"], -0.008, 0.008))
+    anchor_ret = direct_5d_daily if direct_5d_daily is not None else mean_hist_ret
     forecast: List[Dict[str, Any]] = []
     running_price = last_price
 
     for h in range(1, days + 1):
-        decay = 0.85 ** (h - 1)
-        step_ret = decay * base_daily_ret + (1.0 - decay) * mean_hist_ret
+        decay = 0.80 ** (h - 1)
+        step_ret = decay * base_daily_ret + (1.0 - decay) * (0.6 * anchor_ret + 0.4 * mean_hist_ret)
         running_price = running_price * (1.0 + step_ret)
         margin = 1.96 * latest_atr * np.sqrt(h)
         low_px = max(running_price * 0.05, running_price - margin)

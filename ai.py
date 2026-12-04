@@ -22,7 +22,14 @@ import numpy as np
 import pandas as pd
 import requests
 import yfinance as yf
-from sklearn.ensemble import RandomForestRegressor, GradientBoostingRegressor
+from sklearn.ensemble import (
+    RandomForestRegressor,
+    GradientBoostingRegressor,
+    ExtraTreesRegressor,
+)
+from sklearn.linear_model import Ridge
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
 
 warnings.filterwarnings("ignore")
 
@@ -369,9 +376,11 @@ def calculate_technical_indicators(df: pd.DataFrame) -> pd.DataFrame:
     
     # 1. Price Momentum / Returns (Stationary)
     df['ret_1d'] = close.pct_change(1)
+    df['ret_2d'] = close.pct_change(2)
     df['ret_3d'] = close.pct_change(3)
     df['ret_5d'] = close.pct_change(5)
     df['ret_10d'] = close.pct_change(10)
+    df['ret_20d'] = close.pct_change(20)
     
     # 2. Moving Average Distance Ratios (Stationary)
     sma_10 = close.rolling(10, min_periods=5).mean()
@@ -384,16 +393,23 @@ def calculate_technical_indicators(df: pd.DataFrame) -> pd.DataFrame:
     df['sma_50_ratio'] = (close / sma_50) - 1.0
     df['sma_200_ratio'] = (close / sma_200) - 1.0
     
-    # 3. Relative Strength Index (RSI - 14)
+    # 3. Relative Strength Index (RSI - 14 & Fast RSI - 7)
     delta = close.diff()
     gain = delta.clip(lower=0).rolling(14).mean()
     loss = (-delta.clip(upper=0)).rolling(14).mean()
     rs = gain / (loss + 1e-9)
     df['rsi_14'] = 100.0 - (100.0 / (1.0 + rs))
+
+    gain_7 = delta.clip(lower=0).rolling(7).mean()
+    loss_7 = (-delta.clip(upper=0)).rolling(7).mean()
+    rs_7 = gain_7 / (loss_7 + 1e-9)
+    df['rsi_7'] = 100.0 - (100.0 / (1.0 + rs_7))
     
-    # 4. Moving Average Convergence Divergence (MACD)
+    # 4. Moving Average Convergence Divergence (MACD) & EMA Ratios
     ema_12 = close.ewm(span=12, adjust=False).mean()
     ema_26 = close.ewm(span=26, adjust=False).mean()
+    df['ema_12_ratio'] = (close / ema_12) - 1.0
+    df['ema_26_ratio'] = (close / ema_26) - 1.0
     macd_line = ema_12 - ema_26
     macd_signal = macd_line.ewm(span=9, adjust=False).mean()
     df['macd_line_ratio'] = macd_line / close
@@ -416,15 +432,23 @@ def calculate_technical_indicators(df: pd.DataFrame) -> pd.DataFrame:
     df['atr_raw'] = atr
     df['atr_ratio'] = atr / close
     
-    # 7. Volatility (Annualized 20-day rolling std of returns)
+    # 7. Volatility & Volatility Regime
     df['vol_20'] = df['ret_1d'].rolling(20).std() * np.sqrt(252)
+    vol_5 = df['ret_1d'].rolling(5).std() * np.sqrt(252)
+    df['vol_regime'] = vol_5 / (df['vol_20'] + 1e-9)
     
     # 8. Volume Dynamics
     vol_sma20 = volume.rolling(20).mean()
     df['volume_ratio'] = volume / (vol_sma20 + 1e-9)
     
-    # 9. Daily Intraday Spread
+    # 9. Daily Intraday Spread, Closing Position & Overnight Gap
     df['intraday_spread'] = (high - low) / close
+    df['close_pos_in_range'] = (close - low) / ((high - low) + 1e-9)
+    if 'Open' in df.columns:
+        open_px = df['Open'].squeeze() if isinstance(df['Open'], pd.DataFrame) else df['Open']
+        df['gap_pct'] = (open_px - close.shift(1)) / (close.shift(1) + 1e-9)
+    else:
+        df['gap_pct'] = 0.0
     
     # 10. Stochastic Oscillator (%K, %D - 14-period)
     low_14 = low.rolling(14, min_periods=5).min()
@@ -433,10 +457,149 @@ def calculate_technical_indicators(df: pd.DataFrame) -> pd.DataFrame:
     df['stoch_k'] = stoch_k
     df['stoch_d'] = stoch_k.rolling(3, min_periods=1).mean()
     
-    # Target: Next Day Return (Close_{t+1} / Close_t - 1)
+    # Targets: Next Day Return & 5-Day Forward Return
     df['target_return'] = df['ret_1d'].shift(-1)
+    df['target_return_5d'] = (close.shift(-5) / close) - 1.0
     
     return df
+
+
+FEATURE_COLS = [
+    'ret_1d', 'ret_2d', 'ret_3d', 'ret_5d', 'ret_10d', 'ret_20d',
+    'sma_10_ratio', 'sma_20_ratio', 'sma_50_ratio', 'sma_200_ratio',
+    'ema_12_ratio', 'ema_26_ratio',
+    'rsi_14', 'rsi_7', 'macd_line_ratio', 'macd_signal_ratio', 'macd_hist_ratio',
+    'bb_pct_b', 'bb_bandwidth', 'atr_ratio', 'vol_20', 'vol_regime',
+    'volume_ratio', 'intraday_spread', 'close_pos_in_range', 'gap_pct',
+    'stoch_k', 'stoch_d'
+]
+
+
+def _build_ensemble_models():
+    """Creates a diverse 4-model ensemble combining tree ensembles, Huber boosting, and Ridge regression."""
+    return {
+        "rf": RandomForestRegressor(
+            n_estimators=120,
+            max_depth=5,
+            min_samples_leaf=5,
+            max_features=0.7,
+            random_state=42,
+            n_jobs=-1,
+        ),
+        "et": ExtraTreesRegressor(
+            n_estimators=120,
+            max_depth=6,
+            min_samples_leaf=5,
+            max_features=0.7,
+            random_state=42,
+            n_jobs=-1,
+        ),
+        "gbr": GradientBoostingRegressor(
+            n_estimators=80,
+            learning_rate=0.03,
+            max_depth=3,
+            subsample=0.8,
+            loss="huber",
+            alpha=0.9,
+            random_state=42,
+        ),
+        "ridge": Pipeline([
+            ("scaler", StandardScaler()),
+            ("ridge", Ridge(alpha=50.0)),
+        ]),
+    }
+
+
+def _fit_with_weights(model, X_df, y_series, sample_weight):
+    """Fits a sklearn model or Pipeline with sample_weight."""
+    if isinstance(model, Pipeline):
+        model.fit(X_df, y_series, ridge__sample_weight=sample_weight)
+    else:
+        model.fit(X_df, y_series, sample_weight=sample_weight)
+
+
+def train_and_predict_ensemble(
+    df: pd.DataFrame,
+    feature_cols: list,
+    target_col: str = "target_return",
+) -> Optional[Dict[str, Any]]:
+    """
+    Trains a 4-model recency-weighted ensemble with:
+    1. 1%/99% target winsorization on training data to prevent outlier distortion
+    2. Chronological validation-based inverse-MAE weighting across diverse model families
+    3. Honest out-of-sample 80/20 evaluation (hit rate & MAPE)
+    4. Final refit on 100% of available labeled data so live forecasts use the newest regime
+    """
+    clean_df = df.dropna(subset=feature_cols + [target_col]).copy()
+    if len(clean_df) < 35:
+        return None
+
+    X = clean_df[feature_cols]
+    y = clean_df[target_col]
+
+    split_idx = int(len(clean_df) * 0.8)
+    X_train, X_test = X.iloc[:split_idx], X.iloc[split_idx:]
+    y_train, y_test = y.iloc[:split_idx], y.iloc[split_idx:]
+
+    # Step 1: Chronological validation slice inside X_train to learn model weights
+    val_split = max(20, int(len(X_train) * 0.8))
+    weights_map = {"rf": 0.25, "et": 0.25, "gbr": 0.30, "ridge": 0.20}
+    if len(X_train) - val_split >= 15:
+        X_sub, X_val = X_train.iloc[:val_split], X_train.iloc[val_split:]
+        y_sub, y_val = y_train.iloc[:val_split], y_train.iloc[val_split:]
+        lo, hi = np.quantile(y_sub, [0.01, 0.99])
+        y_sub_w = y_sub.clip(lo, hi)
+        sw_sub = np.exp(np.linspace(-1.5, 0.0, len(X_sub)))
+
+        val_models = _build_ensemble_models()
+        inv_maes = {}
+        for name, mdl in val_models.items():
+            _fit_with_weights(mdl, X_sub, y_sub_w, sw_sub)
+            preds_val = mdl.predict(X_val)
+            mae = float(np.mean(np.abs(y_val.values - preds_val)))
+            inv_maes[name] = 1.0 / (mae + 1e-6)
+        total_inv = sum(inv_maes.values())
+        weights_map = {k: v / total_inv for k, v in inv_maes.items()}
+
+    # Step 2: Fit on X_train (winsorized + recency-weighted) for honest 20% out-of-sample test
+    lo_tr, hi_tr = np.quantile(y_train, [0.01, 0.99])
+    y_train_w = y_train.clip(lo_tr, hi_tr)
+    sw_train = np.exp(np.linspace(-1.5, 0.0, len(X_train)))
+
+    eval_models = _build_ensemble_models()
+    test_pred = np.zeros(len(X_test))
+    for name, mdl in eval_models.items():
+        _fit_with_weights(mdl, X_train, y_train_w, sw_train)
+        test_pred += weights_map[name] * mdl.predict(X_test)
+
+    actual_direction = np.sign(y_test.values)
+    predicted_direction = np.sign(test_pred)
+    directional_hit_rate = float((actual_direction == predicted_direction).mean() * 100.0)
+
+    test_actual_prices = clean_df["Close"].iloc[split_idx:].values
+    test_prev_prices = test_actual_prices / (1.0 + y_test.values)
+    test_predicted_prices = test_prev_prices * (1.0 + test_pred)
+    mape = float(np.mean(np.abs((test_actual_prices - test_predicted_prices) / test_actual_prices)) * 100.0)
+
+    # Step 3: Refit on 100% of labeled data so live prediction reflects the latest market regime
+    lo_all, hi_all = np.quantile(y, [0.01, 0.99])
+    y_all_w = y.clip(lo_all, hi_all)
+    sw_all = np.exp(np.linspace(-1.5, 0.0, len(X)))
+
+    live_models = _build_ensemble_models()
+    latest_features_df = df[feature_cols].iloc[-1:]
+    pred_return = 0.0
+    for name, mdl in live_models.items():
+        _fit_with_weights(mdl, X, y_all_w, sw_all)
+        pred_return += weights_map[name] * float(mdl.predict(latest_features_df)[0])
+
+    return {
+        "pred_return": float(pred_return),
+        "directional_hit_rate": directional_hit_rate,
+        "mape": mape,
+        "mean_train_return": float(y.mean()),
+        "weights": weights_map,
+    }
 
 def predict_stock(ticker: str) -> Optional[Dict[str, Any]]:
     """
@@ -493,88 +656,39 @@ def predict_stock(ticker: str) -> Optional[Dict[str, Any]]:
                 return None
                 
         df = calculate_technical_indicators(hist)
-        
-        feature_cols = [
-            'ret_1d', 'ret_3d', 'ret_5d', 'ret_10d',
-            'sma_10_ratio', 'sma_20_ratio', 'sma_50_ratio', 'sma_200_ratio',
-            'rsi_14', 'macd_line_ratio', 'macd_signal_ratio', 'macd_hist_ratio',
-            'bb_pct_b', 'bb_bandwidth', 'atr_ratio', 'vol_20',
-            'volume_ratio', 'intraday_spread'
-        ]
-        
-        clean_df = df.dropna(subset=feature_cols + ['target_return']).copy()
-        if len(clean_df) < 30:
+
+        # 1-Day Next Close Ensemble (4 diverse models, recency-weighted, 100% live refit)
+        ens_1d = train_and_predict_ensemble(df, FEATURE_COLS, target_col="target_return")
+        if not ens_1d:
             return None
-            
-        X = clean_df[feature_cols]
-        y = clean_df['target_return']
-        
-        # 80/20 chronological time-ordered train/test split
-        split_idx = int(len(clean_df) * 0.8)
-        X_train, X_test = X.iloc[:split_idx], X.iloc[split_idx:]
-        y_train, y_test = y.iloc[:split_idx], y.iloc[split_idx:]
-        
-        # Ensemble models
-        rf = RandomForestRegressor(
-            n_estimators=150,
-            max_depth=5,
-            min_samples_leaf=4,
-            random_state=42,
-            n_jobs=-1
-        )
-        gbr = GradientBoostingRegressor(
-            n_estimators=100,
-            learning_rate=0.03,
-            max_depth=3,
-            subsample=0.8,
-            random_state=42
-        )
-        
-        rf.fit(X_train, y_train)
-        gbr.fit(X_train, y_train)
-        
-        # Out-of-sample evaluation
-        test_pred_rf = rf.predict(X_test)
-        test_pred_gbr = gbr.predict(X_test)
-        test_pred = 0.5 * test_pred_rf + 0.5 * test_pred_gbr
-        
-        # Directional Hit Rate (Win rate on test set: predicting UP/DOWN accurately)
-        actual_direction = np.sign(y_test)
-        predicted_direction = np.sign(test_pred)
-        correct_directions = (actual_direction == predicted_direction).sum()
-        directional_hit_rate = (correct_directions / len(y_test)) * 100.0
-        
-        # Mean Absolute Percentage Error (MAPE) on test prices
-        test_actual_prices = clean_df['Close'].iloc[split_idx:].values
-        test_prev_prices = test_actual_prices / (1.0 + y_test.values)
-        test_predicted_prices = test_prev_prices * (1.0 + test_pred)
-        mape = np.mean(np.abs((test_actual_prices - test_predicted_prices) / test_actual_prices)) * 100.0
-        
-        # Predict Next Day Return from latest features
-        latest_features_df = df[feature_cols].iloc[-1:]
-        next_ret_rf = rf.predict(latest_features_df)[0]
-        next_ret_gbr = gbr.predict(latest_features_df)[0]
-        pred_return = 0.5 * next_ret_rf + 0.5 * next_ret_gbr
-        
+
+        pred_return = float(np.clip(ens_1d["pred_return"], -0.10, 0.10))
+        directional_hit_rate = ens_1d["directional_hit_rate"]
+        mape = ens_1d["mape"]
+
         current_close = float(df['Close'].iloc[-1])
         predicted_close = current_close * (1.0 + pred_return)
-        
+
         # Technical metrics
         latest_rsi = float(df['rsi_14'].iloc[-1])
         latest_atr = float(df['atr_raw'].iloc[-1])
         latest_vol = float(df['vol_20'].iloc[-1]) * 100.0
         latest_macd_hist = float(df['macd_hist_ratio'].iloc[-1])
-        
+
         # 95% Confidence Corridor (Expected Trading Range based on ATR / Volatility)
         range_margin = 1.96 * latest_atr
         range_lower = max(0.01, predicted_close - range_margin)
         range_upper = predicted_close + range_margin
-        
-        # 5-Day Swing Projection
-        pred_5d_return = float(np.clip(pred_return * 2.2, -0.20, 0.20))
+
+        # Direct 5-Day Swing Horizon Ensemble (trained directly on 5-day forward returns)
+        ens_5d = train_and_predict_ensemble(df, FEATURE_COLS, target_col="target_return_5d")
+        if ens_5d:
+            pred_5d_return = float(np.clip(ens_5d["pred_return"], -0.25, 0.25))
+        else:
+            pred_5d_return = float(np.clip(pred_return * 2.2, -0.20, 0.20))
         predicted_5d_price = current_close * (1.0 + pred_5d_return)
-        range_5d_lower = max(0.01, predicted_5d_price - (2.2 * range_margin))
-        range_5d_upper = predicted_5d_price + (2.2 * range_margin)
+        range_5d_lower = max(0.01, predicted_5d_price - (np.sqrt(5) * range_margin))
+        range_5d_upper = predicted_5d_price + (np.sqrt(5) * range_margin)
         
         # Support and Resistance Ladder
         recent_20 = df['Close'].iloc[-20:]
