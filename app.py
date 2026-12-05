@@ -10,9 +10,9 @@ from threading import Lock
 from typing import Optional, Dict, Any, Tuple
 from pathlib import Path
 
-from fastapi import FastAPI, Query, HTTPException
+from fastapi import FastAPI, Query, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 import requests
@@ -72,6 +72,61 @@ def serve_index():
         raise HTTPException(status_code=404, detail="Frontend index.html not found.")
     return FileResponse(str(index_file))
 
+@app.get("/robots.txt", response_class=PlainTextResponse)
+def robots_txt(request: Request):
+    """Serves robots.txt for search engine crawlers."""
+    base_url = str(request.base_url).rstrip("/")
+    return (
+        "User-agent: *\n"
+        "Allow: /\n"
+        "Disallow: /api/\n"
+        f"Sitemap: {base_url}/sitemap.xml\n"
+    )
+
+
+@app.get("/sitemap.xml")
+def sitemap_xml(request: Request):
+    """Generates dynamic XML sitemap for core pages and popular equity/crypto deep links."""
+    base_url = str(request.base_url).rstrip("/")
+    urls = [
+        f"{base_url}/",
+        f"{base_url}/?ticker=Reliance&amp;market=in",
+        f"{base_url}/?ticker=TCS&amp;market=in",
+        f"{base_url}/?ticker=HDFC%20Bank&amp;market=in",
+        f"{base_url}/?ticker=NIFTY%2050&amp;market=in",
+        f"{base_url}/?ticker=Apple&amp;market=us",
+        f"{base_url}/?ticker=NVDA&amp;market=us",
+        f"{base_url}/?ticker=Tesla&amp;market=us",
+        f"{base_url}/?ticker=S%26P%20500&amp;market=us",
+        f"{base_url}/?crypto=BTC&amp;days=7",
+        f"{base_url}/?crypto=ETH&amp;days=7",
+        f"{base_url}/?crypto=SOL&amp;days=7",
+    ]
+    url_nodes = "\n".join(
+        f"  <url><loc>{u}</loc><changefreq>daily</changefreq><priority>{'1.0' if u == f'{base_url}/' else '0.8'}</priority></url>"
+        for u in urls
+    )
+    xml_body = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        f"{url_nodes}\n"
+        "</urlset>\n"
+    )
+    return Response(content=xml_body, media_type="application/xml")
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    """Returns an inline SVG favicon to prevent 404 crawler errors."""
+    svg = (
+        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'>"
+        "<rect width='64' height='64' rx='14' fill='#7c3aed'/>"
+        "<path d='M14 42 L26 30 L35 36 L50 20' fill='none' stroke='#10b981' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/>"
+        "</svg>"
+    )
+    return Response(content=svg, media_type="image/svg+xml")
+
+
 @app.get("/api/status")
 def get_status():
     """Returns system status, active models, and Gemini connection status."""
@@ -79,7 +134,7 @@ def get_status():
     return {
         "status": "online",
         "gemini_connected": has_gemini,
-        "engine": "Ensemble ML (Random Forest + Gradient Boosting)",
+        "engine": "4-Model Ensemble ML (RandomForest + ExtraTrees + Huber GBR + Ridge)",
         "markets": [
             "US (NYSE / NASDAQ / S&P 500)",
             "India (NSE / BSE / NIFTY 50 / SENSEX)",

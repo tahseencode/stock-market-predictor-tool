@@ -104,8 +104,30 @@ document.addEventListener("DOMContentLoaded", () => {
   setupTabNavigation();
   setupKeyboardShortcuts();
 
-  // Default to Reliance Industries (NSE) on boot
-  analyzeStock("Reliance", "in");
+  // Deep-link support for SEO URLs (?crypto=BTC&days=7 or ?ticker=Apple&market=us)
+  const params = new URLSearchParams(window.location.search);
+  const cryptoParam = params.get("crypto");
+  const tickerParam = params.get("ticker");
+  const marketParam = params.get("market");
+  const daysParam = params.get("days");
+
+  if (cryptoParam) {
+    const cryptoBtn = document.querySelector('.mode-btn[data-mode="crypto"]');
+    if (cryptoBtn) cryptoBtn.click();
+    cryptoInput.value = cryptoParam;
+    if (daysParam && cryptoDays.querySelector(`option[value="${daysParam}"]`)) {
+      cryptoDays.value = daysParam;
+    }
+    cryptoLoadedOnce = true;
+    analyzeCrypto(cryptoParam, cryptoDays.value);
+  } else if (tickerParam) {
+    tickerInput.value = tickerParam;
+    if (marketParam) marketFilter.value = marketParam;
+    analyzeStock(tickerParam, marketParam || null);
+  } else {
+    // Default to Reliance Industries (NSE) on boot
+    analyzeStock("Reliance", "in");
+  }
 });
 
 /**
@@ -337,6 +359,12 @@ function renderStockData(data) {
   currencyBadge.textContent = `${data.currency_code} (${cs})`;
   sectorBadge.textContent = `${data.sector || "Equity"} • ${data.industry || "General"}`;
   companyName.textContent = data.company_name;
+
+  // Dynamic SEO Title & Description
+  updateSeoMeta(
+    `${data.company_name} (${data.ticker}) Price Forecast & Technicals — MarketPulse`,
+    `${data.company_name} (${data.ticker}) current close ${cs}${formatNumber(data.current_price)}, 1-day ML target ${cs}${formatNumber(data.predicted_price)} (${data.predicted_return_pct >= 0 ? "+" : ""}${data.predicted_return_pct.toFixed(2)}%), RSI ${data.rsi.toFixed(1)}, and 95% confidence corridor.`
+  );
 
   // Signal Badge
   signalText.textContent = data.signal.replace(/🟢|🔴|🟡/g, "").trim();
@@ -768,6 +796,16 @@ function escapeHtml(text) {
   return div.innerHTML;
 }
 
+function updateSeoMeta(title, description) {
+  document.title = title;
+  const descTag = document.querySelector('meta[name="description"]');
+  if (descTag) descTag.setAttribute("content", description);
+  const ogTitle = document.querySelector('meta[property="og:title"]');
+  if (ogTitle) ogTitle.setAttribute("content", title);
+  const ogDesc = document.querySelector('meta[property="og:description"]');
+  if (ogDesc) ogDesc.setAttribute("content", description);
+}
+
 function formatMarkdown(text) {
   return text
     .replace(/\*\*(.*?)\*\*/g, "<b>$1</b>")
@@ -876,6 +914,11 @@ function renderCryptoData(d, days) {
 
   document.getElementById("cryptoTitle").textContent = `${d.name || d.symbol} (${d.symbol})`;
   document.getElementById("cryptoLastPrice").textContent = formatCryptoPrice(d.last_price);
+
+  updateSeoMeta(
+    `${d.name || d.symbol} (${d.symbol}) ${days}-Day Crypto Forecast & Chart — MarketPulse`,
+    `${d.name || d.symbol} (${d.symbol}) price ${formatCryptoPrice(d.last_price)}, ${days}-day ML forecast ${sign}${d.predicted_change_pct.toFixed(2)}%, signal ${d.signal}, and 95% confidence bounds.`
+  );
 
   const horizonLabel = document.getElementById("cryptoHorizonLabel");
   horizonLabel.textContent = `Predicted ${days}-Day Change`;
