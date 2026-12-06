@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 import yfinance as yf
 
-from ai import calculate_technical_indicators, train_and_predict_ensemble, FEATURE_COLS
+from ai import calculate_technical_indicators, train_and_predict_ensemble, FEATURE_COLS, safe_float
 
 CRYPTO_ALIASES: Dict[str, str] = {
     "btc": "BTC-USD",
@@ -136,11 +136,13 @@ def predict_crypto(query: str, days: int = 7) -> Optional[Dict[str, Any]]:
         direct_5d_ret = float(np.clip(ens_5d["pred_return"], -0.35, 0.35))
         direct_5d_daily = (1.0 + direct_5d_ret) ** (1.0 / 5.0) - 1.0
 
-    last_price = float(df["Close"].iloc[-1])
-    latest_rsi = float(df["rsi_14"].iloc[-1])
-    latest_atr = float(df["atr_raw"].iloc[-1])
+    last_price = safe_float(df["Close"].iloc[-1], 0.0)
+    if last_price <= 0:
+        return None
+    latest_rsi = safe_float(df["rsi_14"].iloc[-1], 50.0)
+    latest_atr = safe_float(df["atr_raw"].iloc[-1], last_price * 0.03)
     # Crypto trades 365 days/year
-    latest_vol = float(df["ret_1d"].rolling(20).std().iloc[-1] * np.sqrt(365) * 100.0)
+    latest_vol = safe_float(df["ret_1d"].rolling(20).std().iloc[-1], 0.04) * np.sqrt(365) * 100.0
 
     # Multi-day horizon projection blending 1-day signal, 5-day structural drift & sqrt(h) ATR corridor
     last_date = pd.to_datetime(df.index[-1])

@@ -340,7 +340,7 @@ def api_chat(req: ChatRequest):
             "source": "Quantitative Engine"
         }
         
-    if "stop loss" in lower or "risk" in lower:
+    if any(w in lower for w in ["stop loss", "stop-loss", "risk"]):
         if stock:
             cs = stock.get("currency_sym", "$")
             s1 = stock.get("support_s1", 0)
@@ -356,6 +356,61 @@ def api_chat(req: ChatRequest):
                 ),
                 "source": "Quantitative Engine"
             }
+
+    if stock and any(w in lower for w in ["5-day", "5 day", "swing target"]):
+        cs = stock.get("currency_sym", "$")
+        p5 = stock.get("predicted_5d_price", 0)
+        r5 = stock.get("predicted_5d_return_pct", 0)
+        return {
+            "reply": (
+                f"The **5-Day Swing Target** for **{stock.get('company_name')} ({stock.get('ticker')})** is "
+                f"**{cs}{p5:,.2f}** ({r5:+.2f}% vs current close {cs}{stock.get('current_price', 0):,.2f}). "
+                f"This is generated directly by training the 4-model ensemble on 5-day forward returns rather than extrapolating 1-day noise."
+            ),
+            "source": "Quantitative Engine"
+        }
+
+    if stock and any(w in lower for w in ["valuation", "p/e", "pe ratio", "fundamental"]):
+        cs = stock.get("currency_sym", "$")
+        pe = stock.get("pe_ratio")
+        beta = stock.get("beta")
+        pe_str = f"{pe:.2f}x" if pe else "N/A"
+        beta_str = f"{beta:.2f}" if beta is not None else "N/A"
+        return {
+            "reply": (
+                f"Valuation profile for **{stock.get('company_name')} ({stock.get('ticker')})**:\n\n"
+                f"• Trailing P/E Ratio: **{pe_str}**\n"
+                f"• Beta (Market Sensitivity): **{beta_str}**\n"
+                f"• 52-Week Range: **{cs}{stock.get('week_52_low', 0):,.2f}** to **{cs}{stock.get('week_52_high', 0):,.2f}**\n"
+                f"• Annualized Volatility: **{stock.get('annualized_volatility_pct', 0):.1f}%**"
+            ),
+            "source": "Quantitative Engine"
+        }
+
+    if stock and any(w in lower for w in ["support", "resistance", "ladder", "pivot"]):
+        cs = stock.get("currency_sym", "$")
+        return {
+            "reply": (
+                f"Classical Pivot Ladder for **{stock.get('ticker')}**:\n\n"
+                f"• Resistance R2: **{cs}{stock.get('resistance_r2', 0):,.2f}**\n"
+                f"• Resistance R1: **{cs}{stock.get('resistance_r1', 0):,.2f}**\n"
+                f"• Pivot Point (PP): **{cs}{stock.get('pivot', 0):,.2f}**\n"
+                f"• Support S1: **{cs}{stock.get('support_s1', 0):,.2f}**\n"
+                f"• Support S2: **{cs}{stock.get('support_s2', 0):,.2f}**"
+            ),
+            "source": "Quantitative Engine"
+        }
+
+    if stock and any(w in lower for w in ["corridor", "confidence", "95%"]):
+        cs = stock.get("currency_sym", "$")
+        return {
+            "reply": (
+                f"The **95% Confidence Corridor** ({cs}{stock.get('confidence_range_lower', 0):,.2f} to "
+                f"{cs}{stock.get('confidence_range_upper', 0):,.2f}) is computed as `Predicted Close ± 1.96 × ATR` "
+                f"(using 14-day ATR of {cs}{stock.get('atr', 0):,.2f}). Statistically, ~95% of normal next-session closes fall within this band absent major shock catalysts."
+            ),
+            "source": "Quantitative Engine"
+        }
             
     if stock:
         cs = stock.get("currency_sym", "$")

@@ -360,6 +360,15 @@ def resolve_ticker(query: str, preferred_market: Optional[str] = None) -> Option
 
     return None
 
+def safe_float(val: Any, default: float = 0.0) -> float:
+    """Converts a numeric value to a finite Python float, returning default on NaN/Inf/None."""
+    try:
+        f = float(val)
+        return f if np.isfinite(f) else default
+    except (TypeError, ValueError):
+        return default
+
+
 def calculate_technical_indicators(df: pd.DataFrame) -> pd.DataFrame:
     """
     Computes professional quantitative indicators.
@@ -368,6 +377,9 @@ def calculate_technical_indicators(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
     if isinstance(df.columns, pd.MultiIndex):
         df.columns = df.columns.get_level_values(0)
+
+    # Guard against corrupted zero/NaN close rows from data feeds
+    df = df[df['Close'].notna() & (df['Close'] > 0)].copy()
         
     close = df['Close']
     high = df['High']
@@ -577,9 +589,13 @@ def train_and_predict_ensemble(
     directional_hit_rate = float((actual_direction == predicted_direction).mean() * 100.0)
 
     test_actual_prices = clean_df["Close"].iloc[split_idx:].values
-    test_prev_prices = test_actual_prices / (1.0 + y_test.values)
+    test_prev_prices = test_actual_prices / np.where(np.abs(1.0 + y_test.values) > 1e-9, 1.0 + y_test.values, 1.0)
     test_predicted_prices = test_prev_prices * (1.0 + test_pred)
-    mape = float(np.mean(np.abs((test_actual_prices - test_predicted_prices) / test_actual_prices)) * 100.0)
+    valid_px = test_actual_prices > 0
+    mape = (
+        float(np.mean(np.abs((test_actual_prices[valid_px] - test_predicted_prices[valid_px]) / test_actual_prices[valid_px])) * 100.0)
+        if np.any(valid_px) else 0.0
+    )
 
     # Step 3: Refit on 100% of labeled data so live prediction reflects the latest market regime
     lo_all, hi_all = np.quantile(y, [0.01, 0.99])
@@ -587,17 +603,23 @@ def train_and_predict_ensemble(
     sw_all = np.exp(np.linspace(-1.5, 0.0, len(X)))
 
     live_models = _build_ensemble_models()
-    latest_features_df = df[feature_cols].iloc[-1:]
+    latest_features_df = (
+        df[feature_cols]
+        .replace([np.inf, -np.inf], np.nan)
+        .ffill()
+        .fillna(0.0)
+        .iloc[-1:]
+    )
     pred_return = 0.0
     for name, mdl in live_models.items():
         _fit_with_weights(mdl, X, y_all_w, sw_all)
-        pred_return += weights_map[name] * float(mdl.predict(latest_features_df)[0])
+        pred_return += weights_map[name] * safe_float(mdl.predict(latest_features_df)[0], 0.0)
 
     return {
-        "pred_return": float(pred_return),
-        "directional_hit_rate": directional_hit_rate,
-        "mape": mape,
-        "mean_train_return": float(y.mean()),
+        "pred_return": safe_float(pred_return, 0.0),
+        "directional_hit_rate": safe_float(directional_hit_rate, 50.0),
+        "mape": safe_float(mape, 0.0),
+        "mean_train_return": safe_float(y.mean(), 0.0),
         "weights": weights_map,
     }
 
@@ -670,10 +692,10 @@ def predict_stock(ticker: str) -> Optional[Dict[str, Any]]:
         predicted_close = current_close * (1.0 + pred_return)
 
         # Technical metrics
-        latest_rsi = float(df['rsi_14'].iloc[-1])
-        latest_atr = float(df['atr_raw'].iloc[-1])
-        latest_vol = float(df['vol_20'].iloc[-1]) * 100.0
-        latest_macd_hist = float(df['macd_hist_ratio'].iloc[-1])
+        latest_rsi = safe_float(df['rsi_14'].iloc[-1], 50.0)
+        latest_atr = safe_float(df['atr_raw'].iloc[-1], current_close * 0.015)
+        latest_vol = safe_float(df['vol_20'].iloc[-1], 0.25) * 100.0
+        latest_macd_hist = safe_float(df['macd_hist_ratio'].iloc[-1], 0.0)
 
         # 95% Confidence Corridor (Expected Trading Range based on ATR / Volatility)
         range_margin = 1.96 * latest_atr

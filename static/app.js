@@ -7,6 +7,8 @@ let activeStockData = null;
 let priceChartInstance = null;
 let fullChartData = null;
 let currentTimeframe = "6M";
+let stockRequestSeq = 0;
+let cryptoRequestSeq = 0;
 
 // DOM Elements
 const searchForm = document.getElementById("searchForm");
@@ -318,6 +320,7 @@ function hideSuggestions() {
  * Core Stock Analysis API Call
  */
 async function analyzeStock(query, market = null) {
+  const reqId = ++stockRequestSeq;
   showLoading();
   hideError();
 
@@ -327,6 +330,7 @@ async function analyzeStock(query, market = null) {
 
     const res = await fetch(url);
     const result = await res.json();
+    if (reqId !== stockRequestSeq) return; // Ignore stale out-of-order response
 
     if (!res.ok || !result.success) {
       showError(result.error || `Unable to analyze stock "${query}". Please verify the symbol or company name.`);
@@ -341,6 +345,7 @@ async function analyzeStock(query, market = null) {
     resultsSection.style.display = "flex";
 
   } catch (err) {
+    if (reqId !== stockRequestSeq) return;
     showError("A network error occurred while connecting to the quantitative backend. Please check server status.");
     hideLoading();
   }
@@ -359,6 +364,15 @@ function renderStockData(data) {
   currencyBadge.textContent = `${data.currency_code} (${cs})`;
   sectorBadge.textContent = `${data.sector || "Equity"} • ${data.industry || "General"}`;
   companyName.textContent = data.company_name;
+
+  // Sync active watchlist pill
+  document.querySelectorAll("#equitiesView .quick-chip").forEach((chip) => {
+    const chipTicker = (chip.getAttribute("data-ticker") || "").toLowerCase();
+    const symBase = (data.ticker || "").split(".")[0].toLowerCase();
+    const compLower = (data.company_name || "").toLowerCase();
+    const isMatch = chipTicker === symBase || (chipTicker && compLower.includes(chipTicker));
+    chip.classList.toggle("active", isMatch);
+  });
 
   // Dynamic SEO Title & Description
   updateSeoMeta(
@@ -874,6 +888,7 @@ function setupCryptoListeners() {
 }
 
 async function analyzeCrypto(symbol, days = 7) {
+  const reqId = ++cryptoRequestSeq;
   cryptoLoadingState.style.display = "flex";
   cryptoResults.style.display = "none";
   cryptoErrorBanner.style.display = "none";
@@ -883,19 +898,27 @@ async function analyzeCrypto(symbol, days = 7) {
   try {
     const res = await fetch(`/api/crypto/${encodeURIComponent(symbol)}?days=${encodeURIComponent(days)}`);
     const data = await res.json();
+    if (reqId !== cryptoRequestSeq) return; // Ignore stale out-of-order response
     if (!res.ok) {
       throw new Error(data.detail || `Unable to load crypto data for "${symbol}".`);
     }
 
+    document.querySelectorAll(".crypto-chip").forEach((chip) => {
+      chip.classList.toggle("active", (chip.getAttribute("data-coin") || "").toUpperCase() === (data.base_symbol || "").toUpperCase());
+    });
+
     renderCryptoData(data, days);
     cryptoResults.style.display = "flex";
   } catch (err) {
+    if (reqId !== cryptoRequestSeq) return;
     cryptoErrorMessage.textContent = err.message || "Network error while fetching crypto forecast.";
     cryptoErrorBanner.style.display = "flex";
   } finally {
-    cryptoLoadingState.style.display = "none";
-    cryptoPredictBtn.disabled = false;
-    cryptoPredictBtn.style.opacity = "1";
+    if (reqId === cryptoRequestSeq) {
+      cryptoLoadingState.style.display = "none";
+      cryptoPredictBtn.disabled = false;
+      cryptoPredictBtn.style.opacity = "1";
+    }
   }
 }
 
