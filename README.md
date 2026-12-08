@@ -1,10 +1,10 @@
-# 📈 QuantPulse AI
+# 📈 MarketPulse Terminal (Equities & Crypto Predictor)
 
-**A stock prediction and analysis tool for US and Indian markets, with a web dashboard, a CLI, and a built-in AI analyst.**
+**A quantitative stock and cryptocurrency forecasting platform for Indian (NSE/BSE), US (NYSE/NASDAQ), and 24/7 Crypto markets, with a FastAPI web dashboard, CLI, and analyst copilot.**
 
-QuantPulse pulls market data, builds stationary technical features, and runs an ensemble of `RandomForestRegressor` and `GradientBoostingRegressor` models to estimate the next-session close and a 5-day swing target, each with a 95% confidence range. You can use it from a dark-mode web dashboard (FastAPI + Chart.js), straight from the terminal, or through a chat interface.
+MarketPulse pulls daily market data via `yfinance`, builds 28 stationary technical features, and runs a 4-model recency-weighted ensemble (`RandomForestRegressor`, `ExtraTreesRegressor`, Huber `GradientBoostingRegressor`, and `Ridge`) evaluated with 5-fold walk-forward `TimeSeriesSplit` (`gap=max(horizon, 5)`). Every ticker's out-of-sample hit rate and return MAE are compared directly against **Always-Up** and **No-Change ("tomorrow = today")** baselines, and the ML vote is disabled whenever it does not beat both baselines.
 
-Supports **US markets** (NYSE, NASDAQ, S&P 500) and **Indian markets** (NSE, BSE, NIFTY 50, SENSEX).
+Supports **Indian markets** (NSE, BSE, NIFTY 50, SENSEX in ₹), **US markets** (NYSE, NASDAQ, S&P 500 in $), and **Cryptocurrencies** (BTC, ETH, SOL, BNB, XRP, DOGE, etc. in $).
 
 <!-- Add a screenshot of the dashboard here, e.g. ![QuantPulse dashboard](docs/dashboard.png) -->
 
@@ -27,8 +27,8 @@ Supports **US markets** (NYSE, NASDAQ, S&P 500) and **Indian markets** (NSE, BSE
 
 1. **Data**: historical prices and fundamentals are fetched from Yahoo Finance through `yfinance`, so they can be delayed and are only as good as that source.
 2. **Features**: the model trains on *stationary* features (returns, ratios and normalized indicators) rather than raw prices. Raw prices are non-stationary, and predicting them directly is a common way to end up with a model that looks accurate but is really just echoing yesterday's close.
-3. **Models**: a Random Forest and a Gradient Boosting regressor are trained and combined into an ensemble prediction.
-4. **Output**: the ensemble gives an expected price, and ATR-based bands give a 95% trading range around it.
+3. **Models & Walk-Forward Validation**: a 4-model ensemble (`RandomForest`, `ExtraTrees`, Huber `GradientBoosting`, `Ridge`) is evaluated using 5-fold `TimeSeriesSplit` with `gap=max(horizon, 5)` so multi-day labels never leak into the test window.
+4. **Honest Baselines & Empirical Intervals**: model directional hit rate and return MAE are shown side-by-side with the **Always-Up** and **No-Change** baselines (`n_test` OOS days), and the 95% confidence corridor is computed from empirical out-of-sample residual quantiles (`[2.5%, 97.5%]`). If a ticker's model does not beat both baselines, the UI flags it and disables the ML signal vote.
 
 ---
 

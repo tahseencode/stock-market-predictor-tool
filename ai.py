@@ -28,6 +28,7 @@ from sklearn.ensemble import (
     ExtraTreesRegressor,
 )
 from sklearn.linear_model import Ridge
+from sklearn.model_selection import TimeSeriesSplit
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -705,70 +706,101 @@ def train_and_predict_ensemble(
     df: pd.DataFrame,
     feature_cols: list,
     target_col: str = "target_return",
+    horizon: int = 1,
 ) -> Optional[Dict[str, Any]]:
     """
-    Trains a 4-model recency-weighted ensemble with:
-    1. 1%/99% target winsorization on training data to prevent outlier distortion
-    2. Chronological validation-based inverse-MAE weighting across diverse model families
-    3. Honest out-of-sample 80/20 evaluation (hit rate & MAPE)
-    4. Final refit on 100% of available labeled data so live forecasts use the newest regime
+    Walk-forward TimeSeriesSplit evaluation + 4-model recency-weighted ensemble:
+    1. 5-fold TimeSeriesSplit with gap=max(horizon, 5) to prevent multi-day label leakage
+    2. Compares model against Always-Up directional baseline and No-Change MAE baseline
+    3. Computes empirical 95% residual quantiles (2.5% / 97.5%) from OOS predictions
+    4. Refits on 100% of labeled data so live forecasts reflect the newest market regime
     """
     clean_df = df.dropna(subset=feature_cols + [target_col]).copy()
-    if len(clean_df) < 35:
+    if len(clean_df) < 50:
         return None
 
-    X = clean_df[feature_cols]
+    X = clean_df[feature_cols].replace([np.inf, -np.inf], np.nan).ffill().fillna(0.0)
     y = clean_df[target_col]
 
-    split_idx = int(len(clean_df) * 0.8)
-    X_train, X_test = X.iloc[:split_idx], X.iloc[split_idx:]
-    y_train, y_test = y.iloc[:split_idx], y.iloc[split_idx:]
+    gap = max(int(horizon), 5)
+    n_total = len(clean_df)
+    if n_total >= 360:
+        n_splits, test_size = 5, 60
+    else:
+        test_size = max(12, min(60, (n_total - 35) // 6))
+        n_splits = min(5, max(2, (n_total - 25) // (test_size + gap)))
 
-    # Step 1: Chronological validation slice inside X_train to learn model weights
-    val_split = max(20, int(len(X_train) * 0.8))
-    weights_map = {"rf": 0.25, "et": 0.25, "gbr": 0.30, "ridge": 0.20}
-    if len(X_train) - val_split >= 15:
-        X_sub, X_val = X_train.iloc[:val_split], X_train.iloc[val_split:]
-        y_sub, y_val = y_train.iloc[:val_split], y_train.iloc[val_split:]
-        lo, hi = np.quantile(y_sub, [0.01, 0.99])
-        y_sub_w = y_sub.clip(lo, hi)
-        sw_sub = np.exp(np.linspace(-1.5, 0.0, len(X_sub)))
+    tscv = TimeSeriesSplit(n_splits=n_splits, gap=gap, test_size=test_size)
+    oos = pd.Series(np.nan, index=y.index, dtype=float)
+    last_weights = {"rf": 0.25, "et": 0.25, "gbr": 0.30, "ridge": 0.20}
 
-        val_models = _build_ensemble_models()
-        inv_maes = {}
-        for name, mdl in val_models.items():
-            _fit_with_weights(mdl, X_sub, y_sub_w, sw_sub)
-            preds_val = mdl.predict(X_val)
-            mae = float(np.mean(np.abs(y_val.values - preds_val)))
-            inv_maes[name] = 1.0 / (mae + 1e-6)
-        total_inv = sum(inv_maes.values())
-        weights_map = {k: v / total_inv for k, v in inv_maes.items()}
+    for tr, te in tscv.split(X):
+        X_tr, y_tr = X.iloc[tr], y.iloc[tr]
+        X_te = X.iloc[te]
 
-    # Step 2: Fit on X_train (winsorized + recency-weighted) for honest 20% out-of-sample test
-    lo_tr, hi_tr = np.quantile(y_train, [0.01, 0.99])
-    y_train_w = y_train.clip(lo_tr, hi_tr)
-    sw_train = np.exp(np.linspace(-1.5, 0.0, len(X_train)))
+        # Inner chronological validation slice to learn per-model inverse-MAE weights
+        val_split = max(20, int(len(X_tr) * 0.8))
+        weights_map = {"rf": 0.25, "et": 0.25, "gbr": 0.30, "ridge": 0.20}
+        if len(X_tr) - val_split >= 12:
+            X_sub, X_val = X_tr.iloc[:val_split], X_tr.iloc[val_split:]
+            y_sub, y_val = y_tr.iloc[:val_split], y_tr.iloc[val_split:]
+            lo_s, hi_s = np.quantile(y_sub, [0.01, 0.99])
+            y_sub_w = y_sub.clip(lo_s, hi_s)
+            sw_sub = np.exp(np.linspace(-1.5, 0.0, len(X_sub)))
 
-    eval_models = _build_ensemble_models()
-    test_pred = np.zeros(len(X_test))
-    for name, mdl in eval_models.items():
-        _fit_with_weights(mdl, X_train, y_train_w, sw_train)
-        test_pred += weights_map[name] * mdl.predict(X_test)
+            val_models = _build_ensemble_models()
+            inv_maes = {}
+            for name, mdl in val_models.items():
+                _fit_with_weights(mdl, X_sub, y_sub_w, sw_sub)
+                mae_v = float(np.mean(np.abs(y_val.values - mdl.predict(X_val))))
+                inv_maes[name] = 1.0 / (mae_v + 1e-6)
+            total_inv = sum(inv_maes.values())
+            weights_map = {k: v / total_inv for k, v in inv_maes.items()}
+        last_weights = weights_map
 
-    actual_direction = np.sign(y_test.values)
-    predicted_direction = np.sign(test_pred)
-    directional_hit_rate = float((actual_direction == predicted_direction).mean() * 100.0)
+        lo_tr, hi_tr = np.quantile(y_tr, [0.01, 0.99])
+        y_tr_w = y_tr.clip(lo_tr, hi_tr)
+        sw_tr = np.exp(np.linspace(-1.5, 0.0, len(X_tr)))
 
-    test_actual_prices = clean_df["Close"].iloc[split_idx:].values
-    test_prev_prices = test_actual_prices / np.where(np.abs(1.0 + y_test.values) > 1e-9, 1.0 + y_test.values, 1.0)
-    test_predicted_prices = test_prev_prices * (1.0 + test_pred)
-    valid_px = test_actual_prices > 0
-    mape = (
-        float(np.mean(np.abs((test_actual_prices[valid_px] - test_predicted_prices[valid_px]) / test_actual_prices[valid_px])) * 100.0)
-        if np.any(valid_px) else 0.0
-    )
+        fold_models = _build_ensemble_models()
+        fold_pred = np.zeros(len(X_te))
+        for name, mdl in fold_models.items():
+            _fit_with_weights(mdl, X_tr, y_tr_w, sw_tr)
+            fold_pred += weights_map[name] * mdl.predict(X_te)
+        oos.iloc[te] = fold_pred
 
-    # Step 3: Refit on 100% of labeled data so live prediction reflects the latest market regime
+    m = oos.notna()
+    n_test = int(m.sum())
+    if n_test == 0:
+        return None
+
+    y_oos = y[m]
+    p_oos = oos[m]
+    resid = y_oos - p_oos
+
+    hit_rate = float((np.sign(p_oos) == np.sign(y_oos)).mean() * 100.0)
+    always_up_baseline = float((y_oos > 0).mean() * 100.0)
+    mae_model = float(resid.abs().mean())
+    mae_no_change = float(y_oos.abs().mean())
+    resid_q = np.quantile(resid, [0.025, 0.975])
+
+    # Price-level MAPE for both model and no-change ("tomorrow = today") baseline
+    oos_actual_prices = clean_df["Close"].loc[m].values
+    denom = np.where(np.abs(1.0 + y_oos.values) > 1e-9, 1.0 + y_oos.values, 1.0)
+    oos_prev_prices = oos_actual_prices / denom
+    oos_pred_prices = oos_prev_prices * (1.0 + p_oos.values)
+    valid_px = oos_actual_prices > 0
+    if np.any(valid_px):
+        mape = float(np.mean(np.abs((oos_actual_prices[valid_px] - oos_pred_prices[valid_px]) / oos_actual_prices[valid_px])) * 100.0)
+        mape_no_change = float(np.mean(np.abs((oos_actual_prices[valid_px] - oos_prev_prices[valid_px]) / oos_actual_prices[valid_px])) * 100.0)
+    else:
+        mape, mape_no_change = 0.0, 0.0
+
+    beats_direction_baseline = hit_rate > always_up_baseline
+    beats_mae_baseline = mae_model < mae_no_change
+    beats_baseline = bool(beats_direction_baseline and beats_mae_baseline)
+
+    # Refit on 100% of labeled data so live prediction reflects the latest market regime
     lo_all, hi_all = np.quantile(y, [0.01, 0.99])
     y_all_w = y.clip(lo_all, hi_all)
     sw_all = np.exp(np.linspace(-1.5, 0.0, len(X)))
@@ -784,14 +816,23 @@ def train_and_predict_ensemble(
     pred_return = 0.0
     for name, mdl in live_models.items():
         _fit_with_weights(mdl, X, y_all_w, sw_all)
-        pred_return += weights_map[name] * safe_float(mdl.predict(latest_features_df)[0], 0.0)
+        pred_return += last_weights[name] * safe_float(mdl.predict(latest_features_df)[0], 0.0)
 
     return {
         "pred_return": safe_float(pred_return, 0.0),
-        "directional_hit_rate": safe_float(directional_hit_rate, 50.0),
+        "directional_hit_rate": safe_float(hit_rate, 50.0),
+        "always_up_baseline": safe_float(always_up_baseline, 50.0),
+        "mae_model": safe_float(mae_model, 0.0),
+        "mae_no_change": safe_float(mae_no_change, 0.0),
         "mape": safe_float(mape, 0.0),
+        "mape_no_change": safe_float(mape_no_change, 0.0),
+        "resid_q": [safe_float(resid_q[0], -0.02), safe_float(resid_q[1], 0.02)],
+        "n_test": n_test,
+        "beats_direction_baseline": beats_direction_baseline,
+        "beats_mae_baseline": beats_mae_baseline,
+        "beats_baseline": beats_baseline,
         "mean_train_return": safe_float(y.mean(), 0.0),
-        "weights": weights_map,
+        "weights": last_weights,
     }
 
 def predict_stock(ticker: str) -> Optional[Dict[str, Any]]:
@@ -850,14 +891,23 @@ def predict_stock(ticker: str) -> Optional[Dict[str, Any]]:
                 
         df = calculate_technical_indicators(hist)
 
-        # 1-Day Next Close Ensemble (4 diverse models, recency-weighted, 100% live refit)
-        ens_1d = train_and_predict_ensemble(df, FEATURE_COLS, target_col="target_return")
+        # 1-Day Next Close Ensemble (walk-forward TimeSeriesSplit + 100% live refit)
+        ens_1d = train_and_predict_ensemble(df, FEATURE_COLS, target_col="target_return", horizon=1)
         if not ens_1d:
             return None
 
         pred_return = float(np.clip(ens_1d["pred_return"], -0.10, 0.10))
         directional_hit_rate = ens_1d["directional_hit_rate"]
+        always_up_baseline = ens_1d["always_up_baseline"]
+        mae_model_pct = ens_1d["mae_model"] * 100.0
+        mae_no_change_pct = ens_1d["mae_no_change"] * 100.0
         mape = ens_1d["mape"]
+        mape_no_change = ens_1d["mape_no_change"]
+        n_test = ens_1d["n_test"]
+        beats_direction_baseline = ens_1d["beats_direction_baseline"]
+        beats_mae_baseline = ens_1d["beats_mae_baseline"]
+        beats_baseline = ens_1d["beats_baseline"]
+        resid_q = ens_1d["resid_q"]
 
         current_close = float(df['Close'].iloc[-1])
         predicted_close = current_close * (1.0 + pred_return)
@@ -868,20 +918,22 @@ def predict_stock(ticker: str) -> Optional[Dict[str, Any]]:
         latest_vol = safe_float(df['vol_20'].iloc[-1], 0.25) * 100.0
         latest_macd_hist = safe_float(df['macd_hist_ratio'].iloc[-1], 0.0)
 
-        # 95% Confidence Corridor (Expected Trading Range based on ATR / Volatility)
-        range_margin = 1.96 * latest_atr
-        range_lower = max(0.01, predicted_close - range_margin)
-        range_upper = predicted_close + range_margin
+        # Empirical 95% Confidence Corridor from walk-forward out-of-sample residual quantiles
+        range_lower = max(0.01, current_close * (1.0 + pred_return + resid_q[0]))
+        range_upper = max(range_lower, current_close * (1.0 + pred_return + resid_q[1]))
 
-        # Direct 5-Day Swing Horizon Ensemble (trained directly on 5-day forward returns)
-        ens_5d = train_and_predict_ensemble(df, FEATURE_COLS, target_col="target_return_5d")
+        # Direct 5-Day Swing Horizon Ensemble (gap=5 prevents 5-day label leakage)
+        ens_5d = train_and_predict_ensemble(df, FEATURE_COLS, target_col="target_return_5d", horizon=5)
         if ens_5d:
             pred_5d_return = float(np.clip(ens_5d["pred_return"], -0.25, 0.25))
+            resid_q_5d = ens_5d["resid_q"]
+            range_5d_lower = max(0.01, current_close * (1.0 + pred_5d_return + resid_q_5d[0]))
+            range_5d_upper = max(range_5d_lower, current_close * (1.0 + pred_5d_return + resid_q_5d[1]))
         else:
             pred_5d_return = float(np.clip(pred_return * 2.2, -0.20, 0.20))
+            range_5d_lower = max(0.01, current_close * (1.0 + pred_5d_return + np.sqrt(5) * resid_q[0]))
+            range_5d_upper = max(range_5d_lower, current_close * (1.0 + pred_5d_return + np.sqrt(5) * resid_q[1]))
         predicted_5d_price = current_close * (1.0 + pred_5d_return)
-        range_5d_lower = max(0.01, predicted_5d_price - (np.sqrt(5) * range_margin))
-        range_5d_upper = predicted_5d_price + (np.sqrt(5) * range_margin)
         
         # Support and Resistance Ladder
         recent_20 = df['Close'].iloc[-20:]
@@ -936,9 +988,13 @@ def predict_stock(ticker: str) -> Optional[Dict[str, Any]]:
         elif latest_stoch_k < latest_stoch_d and latest_stoch_k > 20: bearish_count += 1
         else: neutral_count += 1
 
-        if pred_return > 0.001: bullish_count += 2
-        elif pred_return < -0.001: bearish_count += 2
-        else: neutral_count += 1
+        # Only let the ML prediction vote (+2 / -2) if it beats both directional and MAE baselines
+        if beats_baseline:
+            if pred_return > 0.001: bullish_count += 2
+            elif pred_return < -0.001: bearish_count += 2
+            else: neutral_count += 1
+        else:
+            neutral_count += 1
 
         # Chart Data for Frontend (full history up to 252 trading days)
         chart_slice = df.iloc[-252:].copy() if len(df) >= 252 else df.copy()
@@ -1003,7 +1059,15 @@ def predict_stock(ticker: str) -> Optional[Dict[str, Any]]:
             'bearish_count': bearish_count,
             'neutral_count': neutral_count,
             'directional_hit_rate': directional_hit_rate,
+            'always_up_baseline': always_up_baseline,
+            'mae_model_pct': mae_model_pct,
+            'mae_no_change_pct': mae_no_change_pct,
             'mape': mape,
+            'mape_no_change': mape_no_change,
+            'n_test': n_test,
+            'beats_direction_baseline': beats_direction_baseline,
+            'beats_mae_baseline': beats_mae_baseline,
+            'beats_baseline': beats_baseline,
             'confidence_range_lower': range_lower,
             'confidence_range_upper': range_upper,
             'confidence_5d_lower': range_5d_lower,

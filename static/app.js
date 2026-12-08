@@ -55,7 +55,12 @@ const rangeLowerText = document.getElementById("rangeLowerText");
 const rangeUpperText = document.getElementById("rangeUpperText");
 const hitRateText = document.getElementById("hitRateText");
 const hitRateBar = document.getElementById("hitRateBar");
-const mapeText = document.getElementById("mapeText");
+const alwaysUpBaselineText = document.getElementById("alwaysUpBaselineText");
+const nTestLabel = document.getElementById("nTestLabel");
+const maeModelText = document.getElementById("maeModelText");
+const maeBaselineText = document.getElementById("maeBaselineText");
+const mapeComparisonText = document.getElementById("mapeComparisonText");
+const baselineBadge = document.getElementById("baselineBadge");
 const volatilityText = document.getElementById("volatilityText");
 const atrText = document.getElementById("atrText");
 
@@ -448,10 +453,38 @@ function renderStockData(data) {
   rangeLowerText.textContent = `${cs}${formatNumber(data.confidence_range_lower)}`;
   rangeUpperText.textContent = `${cs}${formatNumber(data.confidence_range_upper)}`;
 
-  // Quantitative Edge & Validation
-  hitRateText.textContent = `${data.directional_hit_rate.toFixed(1)}%`;
-  hitRateBar.style.width = `${Math.min(100, Math.max(10, data.directional_hit_rate))}%`;
-  mapeText.textContent = `${data.mape.toFixed(2)}%`;
+  // Quantitative Edge & Walk-Forward Baseline Comparison
+  const hit = data.directional_hit_rate || 0;
+  const baseUp = data.always_up_baseline || 50;
+  const maeM = data.mae_model_pct !== undefined ? data.mae_model_pct : (data.mape || 0);
+  const maeNC = data.mae_no_change_pct !== undefined ? data.mae_no_change_pct : (data.mape || 0);
+  const nTest = data.n_test || 0;
+
+  hitRateText.textContent = `${hit.toFixed(1)}%`;
+  hitRateText.style.color = data.beats_direction_baseline ? "var(--neon-green)" : "var(--amber)";
+  hitRateBar.style.width = `${Math.min(100, Math.max(10, hit))}%`;
+  alwaysUpBaselineText.textContent = `${baseUp.toFixed(1)}%`;
+  nTestLabel.textContent = `Walk-forward OOS (n=${nTest} days)`;
+
+  maeModelText.textContent = `${maeM.toFixed(2)}%`;
+  maeModelText.style.color = data.beats_mae_baseline ? "var(--neon-green)" : "var(--magenta)";
+  maeBaselineText.textContent = `${maeNC.toFixed(2)}%`;
+  mapeComparisonText.textContent = `Price MAPE: ${data.mape.toFixed(2)}% vs ${(data.mape_no_change || data.mape).toFixed(2)}% no-change`;
+
+  if (baselineBadge) {
+    if (data.beats_baseline) {
+      baselineBadge.textContent = `Beats Baselines (n=${nTest})`;
+      baselineBadge.style.color = "var(--neon-green)";
+      baselineBadge.style.borderColor = "var(--neon-green-border)";
+      baselineBadge.style.backgroundColor = "var(--neon-green-bg)";
+    } else {
+      baselineBadge.textContent = `Does Not Beat Baseline (n=${nTest}) · ML Vote Off`;
+      baselineBadge.style.color = "var(--magenta)";
+      baselineBadge.style.borderColor = "var(--magenta-border)";
+      baselineBadge.style.backgroundColor = "var(--magenta-bg)";
+    }
+  }
+
   volatilityText.textContent = `${data.annualized_volatility_pct.toFixed(1)}%`;
   atrText.textContent = `${cs}${formatNumber(data.atr)}`;
 
@@ -951,8 +984,27 @@ function renderCryptoData(d, days) {
   predChangeEl.className = `metric-tile-value ${pctClass}`;
 
   document.getElementById("cryptoDirAcc").textContent = `${d.backtest_direction_accuracy_pct}%`;
-  document.getElementById("cryptoMape").textContent = `${d.backtest_1d_mape_pct}%`;
+  document.getElementById("cryptoAlwaysUpText").textContent = `${d.always_up_baseline_pct !== undefined ? d.always_up_baseline_pct : "--"}%`;
+  document.getElementById("cryptoNTestLabel").textContent = `Walk-forward OOS (n=${d.n_test || "--"} days)`;
+  document.getElementById("cryptoMaeModel").textContent = `${d.mae_model_pct !== undefined ? d.mae_model_pct : "--"}%`;
+  document.getElementById("cryptoMaeBaseline").textContent = `${d.mae_no_change_pct !== undefined ? d.mae_no_change_pct : "--"}%`;
+  document.getElementById("cryptoMape").textContent = `1-Day MAPE: ${d.backtest_1d_mape_pct}% vs ${d.mape_no_change_pct !== undefined ? d.mape_no_change_pct : "--"}%`;
   document.getElementById("cryptoDisclaimer").textContent = d.disclaimer || "";
+
+  const cBadge = document.getElementById("cryptoBaselineBadge");
+  if (cBadge) {
+    if (d.beats_baseline) {
+      cBadge.textContent = `Beats Baselines (n=${d.n_test || 0})`;
+      cBadge.style.color = "var(--neon-green)";
+      cBadge.style.borderColor = "var(--neon-green-border)";
+      cBadge.style.backgroundColor = "var(--neon-green-bg)";
+    } else {
+      cBadge.textContent = `Does Not Beat Baseline (n=${d.n_test || 0}) · Signal Neutralized`;
+      cBadge.style.color = "var(--magenta)";
+      cBadge.style.borderColor = "var(--magenta-border)";
+      cBadge.style.backgroundColor = "var(--magenta-bg)";
+    }
+  }
 
   const signalPill = document.getElementById("cryptoSignalPill");
   document.getElementById("cryptoSignalText").textContent = d.signal;

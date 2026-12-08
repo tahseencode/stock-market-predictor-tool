@@ -252,6 +252,7 @@
                 <span id="tickerBadge" class="meta-badge ticker">RELIANCE.NS</span>
                 <span id="currencyBadge" class="meta-badge currency">INR (₹)</span>
                 <span id="sectorBadge" class="meta-badge">Energy / Conglomerate</span>
+                <span id="baselineBadge" class="meta-badge">Evaluating...</span>
               </div>
               <h1 id="companyName" class="company-title">Reliance Industries Limited</h1>
             </div>
@@ -403,39 +404,45 @@
                 </div>
               </div>
 
-              <!-- Model Reliability Metrics Grid -->
+              <!-- Model Reliability Metrics Grid (Model vs Baseline Side-by-Side) -->
               <div class="metric-grid-4">
                 <div class="metric-tile">
-                  <span class="metric-tile-label">Directional Hit Rate</span>
-                  <span id="hitRateText" class="metric-tile-value" style="color: var(--neon-green);">54.1%</span>
-                  <div class="meter-track">
-                    <div id="hitRateBar" class="meter-fill" style="width: 54.1%; background-color: var(--neon-green);"></div>
+                  <span class="metric-tile-label">Hit Rate vs Always-Up</span>
+                  <div style="display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap;">
+                    <span id="hitRateText" class="metric-tile-value" style="color: var(--neon-green);">--</span>
+                    <span style="font-size: 11px; color: var(--text-muted);">vs <b id="alwaysUpBaselineText" class="mono-num">--</b></span>
                   </div>
-                  <span class="metric-tile-sub">Out-of-sample directional win rate</span>
+                  <div class="meter-track">
+                    <div id="hitRateBar" class="meter-fill" style="width: 50%; background-color: var(--neon-green);"></div>
+                  </div>
+                  <span class="metric-tile-sub" id="nTestLabel">Walk-forward OOS (n=--)</span>
                 </div>
 
                 <div class="metric-tile">
-                  <span class="metric-tile-label">Price Accuracy (MAPE)</span>
-                  <span id="mapeText" class="metric-tile-value" style="color: var(--purple-vibrant);">1.04%</span>
-                  <span class="metric-tile-sub">Average historical variance</span>
+                  <span class="metric-tile-label">Return MAE vs No-Change</span>
+                  <div style="display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap;">
+                    <span id="maeModelText" class="metric-tile-value" style="color: var(--purple-vibrant);">--</span>
+                    <span style="font-size: 11px; color: var(--text-muted);">vs <b id="maeBaselineText" class="mono-num">--</b></span>
+                  </div>
+                  <span class="metric-tile-sub" id="mapeComparisonText">Price MAPE: -- vs --</span>
                 </div>
 
                 <div class="metric-tile">
                   <span class="metric-tile-label">Annualized Volatility</span>
-                  <span id="volatilityText" class="metric-tile-value" style="color: var(--amber);">43.1%</span>
+                  <span id="volatilityText" class="metric-tile-value" style="color: var(--amber);">--</span>
                   <span class="metric-tile-sub">Rolling annualized standard deviation</span>
                 </div>
 
                 <div class="metric-tile">
                   <span class="metric-tile-label">Average True Range (ATR)</span>
-                  <span id="atrText" class="metric-tile-value" style="color: var(--text-primary);">₹32.35</span>
+                  <span id="atrText" class="metric-tile-value" style="color: var(--text-primary);">--</span>
                   <span class="metric-tile-sub">Daily volatility spread</span>
                 </div>
               </div>
 
               <!-- Ensemble Specification Strip -->
               <div style="font-size: 11px; color: var(--text-muted); padding-top: 10px; border-top: 1px solid var(--border-subtle);">
-                Architecture: <b style="color: var(--purple-vibrant);">RandomForest</b> (150 estimators) combined with <b style="color: var(--purple-vibrant);">GradientBoosting</b> (100 estimators), trained exclusively on stationary return ratios.
+                Architecture: <b style="color: var(--purple-vibrant);">RandomForest + ExtraTrees + Huber GradientBoosting + Ridge</b> evaluated via 5-fold walk-forward <code>TimeSeriesSplit</code> (<code>gap=max(horizon, 5)</code>). Intervals use empirical [2.5%, 97.5%] OOS residual quantiles.
               </div>
             </div>
           </div>
@@ -723,8 +730,11 @@
         <div class="card">
           <div class="card-header-row">
             <div class="card-title-group">
+              <div class="meta-badges" style="margin-bottom: 4px;">
+                <span id="cryptoBaselineBadge" class="meta-badge">Evaluating...</span>
+              </div>
               <h3 class="card-title" id="cryptoTitle">Bitcoin (BTC-USD)</h3>
-              <p class="card-subtitle">RandomForest + GradientBoosting ensemble on daily Yahoo Finance data</p>
+              <p class="card-subtitle">4-Model ensemble · 5-fold walk-forward TimeSeriesSplit</p>
             </div>
             <div id="cryptoSignalPill" class="signal-pill">
               <span id="cryptoSignalText">MODERATE BUY</span>
@@ -743,14 +753,20 @@
               <span class="metric-tile-sub">Horizon target vs current</span>
             </div>
             <div class="metric-tile">
-              <span class="metric-tile-label">Direction Accuracy</span>
-              <span id="cryptoDirAcc" class="metric-tile-value" style="color: var(--neon-green);">--</span>
-              <span class="metric-tile-sub">Out-of-sample backtest</span>
+              <span class="metric-tile-label">Hit Rate vs Always-Up</span>
+              <div style="display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap;">
+                <span id="cryptoDirAcc" class="metric-tile-value" style="color: var(--neon-green);">--</span>
+                <span style="font-size: 11px; color: var(--text-muted);">vs <b id="cryptoAlwaysUpText" class="mono-num">--</b></span>
+              </div>
+              <span class="metric-tile-sub" id="cryptoNTestLabel">Walk-forward OOS (n=--)</span>
             </div>
             <div class="metric-tile">
-              <span class="metric-tile-label">1-Day Error (MAPE)</span>
-              <span id="cryptoMape" class="metric-tile-value" style="color: var(--purple-vibrant);">--</span>
-              <span class="metric-tile-sub">Mean absolute % variance</span>
+              <span class="metric-tile-label">Return MAE vs No-Change</span>
+              <div style="display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap;">
+                <span id="cryptoMaeModel" class="metric-tile-value" style="color: var(--purple-vibrant);">--</span>
+                <span style="font-size: 11px; color: var(--text-muted);">vs <b id="cryptoMaeBaseline" class="mono-num">--</b></span>
+              </div>
+              <span class="metric-tile-sub" id="cryptoMape">1-Day MAPE: --</span>
             </div>
           </div>
         </div>

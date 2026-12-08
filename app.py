@@ -330,12 +330,26 @@ def api_chat(req: ChatRequest):
     
     # Inquiries about 100% accuracy / certainty
     if any(w in lower for w in ["100%", "always right", "perfect", "guarantee", "certain"]):
+        measured_note = ""
+        if stock and stock.get("n_test"):
+            hit = stock.get("directional_hit_rate", 0)
+            base_up = stock.get("always_up_baseline", 50)
+            mae_m = stock.get("mae_model_pct", 0)
+            mae_nc = stock.get("mae_no_change_pct", 0)
+            n_t = stock.get("n_test", 0)
+            verdict = "beats both baselines" if stock.get("beats_baseline") else "does not beat both baselines"
+            measured_note = (
+                f"\n\nFor **{stock.get('ticker', 'this asset')}** over **n={n_t}** walk-forward out-of-sample days: "
+                f"measured hit rate is **{hit:.1f}%** (vs Always-Up baseline **{base_up:.1f}%**) and "
+                f"return MAE is **{mae_m:.2f}%** (vs No-Change baseline **{mae_nc:.2f}%**) — so the model **{verdict}**."
+            )
         return {
             "reply": (
                 "In financial mathematics and the Efficient Market Hypothesis, no algorithm can guarantee 100% accuracy. "
-                "Markets are influenced by unpredictable real-world catalysts like sudden rate shifts, geopolitical headlines, and earnings shocks. "
-                "Instead, this system uses stationary return modeling to calculate an out-of-sample statistical edge (55-65% win rates), "
-                "expected price ranges (95% confidence corridor), and asymmetric risk management."
+                "Markets are driven by unpredictable catalysts like rate decisions, geopolitical headlines, and earnings surprises. "
+                "Instead of claiming fixed win rates, MarketPulse measures walk-forward out-of-sample performance against "
+                "the Always-Up directional baseline and the No-Change ('tomorrow = today') MAE baseline, and disables the ML signal vote whenever it fails to beat them."
+                f"{measured_note}"
             ),
             "source": "Quantitative Engine"
         }

@@ -202,16 +202,25 @@ def predict_crypto(query: str, days: int = 7) -> Optional[Dict[str, Any]]:
 
     df = calculate_technical_indicators(hist)
 
-    ens_1d = train_and_predict_ensemble(df, FEATURE_COLS, target_col="target_return")
+    ens_1d = train_and_predict_ensemble(df, FEATURE_COLS, target_col="target_return", horizon=1)
     if not ens_1d:
         return None
 
     direction_acc = ens_1d["directional_hit_rate"]
+    always_up_baseline = ens_1d["always_up_baseline"]
+    mae_model_pct = ens_1d["mae_model"] * 100.0
+    mae_no_change_pct = ens_1d["mae_no_change"] * 100.0
     mape = ens_1d["mape"]
+    mape_no_change = ens_1d["mape_no_change"]
+    n_test = ens_1d["n_test"]
+    beats_direction_baseline = ens_1d["beats_direction_baseline"]
+    beats_mae_baseline = ens_1d["beats_mae_baseline"]
+    beats_baseline = ens_1d["beats_baseline"]
+    resid_q = ens_1d["resid_q"]
     base_daily_ret = float(np.clip(ens_1d["pred_return"], -0.10, 0.10))
 
-    # Direct 5-day horizon anchor for better multi-day calibration
-    ens_5d = train_and_predict_ensemble(df, FEATURE_COLS, target_col="target_return_5d")
+    # Direct 5-day horizon anchor (gap=5 prevents 5-day label leakage)
+    ens_5d = train_and_predict_ensemble(df, FEATURE_COLS, target_col="target_return_5d", horizon=5)
     direct_5d_daily = None
     if ens_5d:
         direct_5d_ret = float(np.clip(ens_5d["pred_return"], -0.35, 0.35))
@@ -225,7 +234,7 @@ def predict_crypto(query: str, days: int = 7) -> Optional[Dict[str, Any]]:
     # Crypto trades 365 days/year
     latest_vol = safe_float(df["ret_1d"].rolling(20).std().iloc[-1], 0.04) * np.sqrt(365) * 100.0
 
-    # Multi-day horizon projection blending 1-day signal, 5-day structural drift & sqrt(h) ATR corridor
+    # Multi-day horizon projection using empirical walk-forward residual quantiles scaled by sqrt(h)
     last_date = pd.to_datetime(df.index[-1])
     mean_hist_ret = float(np.clip(ens_1d["mean_train_return"], -0.008, 0.008))
     anchor_ret = direct_5d_daily if direct_5d_daily is not None else mean_hist_ret
@@ -236,9 +245,8 @@ def predict_crypto(query: str, days: int = 7) -> Optional[Dict[str, Any]]:
         decay = 0.80 ** (h - 1)
         step_ret = decay * base_daily_ret + (1.0 - decay) * (0.6 * anchor_ret + 0.4 * mean_hist_ret)
         running_price = running_price * (1.0 + step_ret)
-        margin = 1.96 * latest_atr * np.sqrt(h)
-        low_px = max(running_price * 0.05, running_price - margin)
-        high_px = running_price + margin
+        low_px = max(running_price * 0.05, running_price * (1.0 + resid_q[0] * np.sqrt(h)))
+        high_px = max(low_px, running_price * (1.0 + resid_q[1] * np.sqrt(h)))
         f_date = (last_date + timedelta(days=h)).strftime("%Y-%m-%d")
         forecast.append({
             "date": f_date,
@@ -249,7 +257,10 @@ def predict_crypto(query: str, days: int = 7) -> Optional[Dict[str, Any]]:
 
     final_price = forecast[-1]["price"]
     predicted_change_pct = ((final_price / last_price) - 1.0) * 100.0
-    signal = _compute_signal(predicted_change_pct, latest_rsi)
+    if beats_baseline:
+        signal = _compute_signal(predicted_change_pct, latest_rsi)
+    else:
+        signal = "NEUTRAL (MODEL <= BASELINE)"
 
     # Historical slice (last 180 days) with SMA 20 & SMA 50
     hist_df = df.tail(180).copy()
@@ -276,7 +287,15 @@ def predict_crypto(query: str, days: int = 7) -> Optional[Dict[str, Any]]:
         "signal": signal,
         "predicted_change_pct": round(predicted_change_pct, 2),
         "backtest_direction_accuracy_pct": round(direction_acc, 1),
+        "always_up_baseline_pct": round(always_up_baseline, 1),
+        "mae_model_pct": round(mae_model_pct, 2),
+        "mae_no_change_pct": round(mae_no_change_pct, 2),
         "backtest_1d_mape_pct": round(mape, 2),
+        "mape_no_change_pct": round(mape_no_change, 2),
+        "n_test": n_test,
+        "beats_direction_baseline": beats_direction_baseline,
+        "beats_mae_baseline": beats_mae_baseline,
+        "beats_baseline": beats_baseline,
         "rsi": round(latest_rsi, 1),
         "atr": round(latest_atr, precision),
         "annualized_volatility_pct": round(latest_vol, 1),
