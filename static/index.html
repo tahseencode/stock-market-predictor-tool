@@ -71,7 +71,7 @@
             "name": "What is the 95% confidence corridor?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "The 95% confidence corridor represents the expected statistical trading band around the predicted price, calculated using 1.96 times the 14-day Average True Range (ATR)."
+              "text": "The 95% confidence corridor is an empirical prediction interval computed from the 2.5th and 97.5th percentiles of walk-forward out-of-sample residuals: current * (1 + pred + resid_q[0]) to current * (1 + pred + resid_q[1])."
             }
           }
         ]
@@ -377,8 +377,8 @@
           <div id="tab-targets" class="tab-pane">
             <div class="card" style="display: flex; flex-direction: column; gap: 20px;">
               <div class="card-title-group">
-                <h3 class="card-title">95% Confidence Corridor & Expected Range</h3>
-                <p class="card-subtitle">Statistical boundary calculated via 1.96× ATR from projected mean</p>
+                <h3 class="card-title">95% Empirical Confidence Corridor</h3>
+                <p class="card-subtitle">Empirical [2.5%, 97.5%] prediction interval from walk-forward out-of-sample residuals</p>
               </div>
 
               <!-- Corridor Box -->

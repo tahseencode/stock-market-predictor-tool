@@ -417,11 +417,13 @@ def api_chat(req: ChatRequest):
 
     if stock and any(w in lower for w in ["corridor", "confidence", "95%"]):
         cs = stock.get("currency_sym", "$")
+        n_t = stock.get("n_test", 0)
         return {
             "reply": (
-                f"The **95% Confidence Corridor** ({cs}{stock.get('confidence_range_lower', 0):,.2f} to "
-                f"{cs}{stock.get('confidence_range_upper', 0):,.2f}) is computed as `Predicted Close ± 1.96 × ATR` "
-                f"(using 14-day ATR of {cs}{stock.get('atr', 0):,.2f}). Statistically, ~95% of normal next-session closes fall within this band absent major shock catalysts."
+                f"The **95% Empirical Prediction Corridor** ({cs}{stock.get('confidence_range_lower', 0):,.2f} to "
+                f"{cs}{stock.get('confidence_range_upper', 0):,.2f}) is not a normal-distribution `± 1.96 × ATR` heuristic. "
+                f"It is computed directly from the **2.5th and 97.5th percentiles of walk-forward out-of-sample residuals** "
+                f"(over n={n_t} test days): `current × (1 + pred + resid_q[0])` to `current × (1 + pred + resid_q[1])`."
             ),
             "source": "Quantitative Engine"
         }

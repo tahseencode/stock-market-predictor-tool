@@ -14,7 +14,7 @@ Supports **Indian markets** (NSE, BSE, NIFTY 50, SENSEX in ₹), **US markets** 
 
 - **Multi-market search**: autocomplete and auto-detection for Indian and US tickers (Indian symbols get `.NS` appended automatically and show prices in ₹; US symbols show $).
 - **Interactive charts**: switch between `1M`, `3M`, `6M`, `1Y` and `ALL`, with SMA 20, SMA 50, volume bars and the next-session forecast plotted on the same chart.
-- **Two forecast horizons**: a **1-day next close target** and a **5-day swing target**, each with a 95% confidence corridor ($1.96 \times \text{ATR}$).
+- **Two forecast horizons**: a **1-day next close target** and a **5-day swing target**, each with an empirical 95% confidence corridor (`[2.5%, 97.5%]` walk-forward out-of-sample residual quantiles).
 - **Fundamentals at a glance**: market cap (₹ Lakh Cr / $ Trillion), P/E ratio, beta, dividend yield, and a 52-week range bar showing where the current price sits.
 - **Technical indicators**: RSI (14) with overbought/oversold zones, Stochastic Oscillator (%K, %D), daily ATR, volatility %, and a pivot point ladder (R2, R1, Pivot, S1, S2).
 - **Consensus score**: a quick tally of bullish, neutral and bearish signals across moving averages and oscillators.

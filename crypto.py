@@ -219,12 +219,16 @@ def predict_crypto(query: str, days: int = 7) -> Optional[Dict[str, Any]]:
     resid_q = ens_1d["resid_q"]
     base_daily_ret = float(np.clip(ens_1d["pred_return"], -0.10, 0.10))
 
-    # Direct 5-day horizon anchor (gap=5 prevents 5-day label leakage)
-    ens_5d = train_and_predict_ensemble(df, FEATURE_COLS, target_col="target_return_5d", horizon=5)
-    direct_5d_daily = None
-    if ens_5d:
-        direct_5d_ret = float(np.clip(ens_5d["pred_return"], -0.35, 0.35))
-        direct_5d_daily = (1.0 + direct_5d_ret) ** (1.0 / 5.0) - 1.0
+    # Direct target-horizon ensemble (gap=max(days, 5)) for empirical multi-day residual quantiles
+    target_h_col = f"target_return_{days}d"
+    df[target_h_col] = (df["Close"].shift(-days) / df["Close"]) - 1.0
+    ens_hd = train_and_predict_ensemble(df, FEATURE_COLS, target_col=target_h_col, horizon=days)
+    direct_hd_daily = None
+    resid_q_hd = None
+    if ens_hd:
+        direct_hd_ret = float(np.clip(ens_hd["pred_return"], -0.50, 0.50))
+        direct_hd_daily = (1.0 + direct_hd_ret) ** (1.0 / days) - 1.0
+        resid_q_hd = ens_hd["resid_q"]
 
     last_price = safe_float(df["Close"].iloc[-1], 0.0)
     if last_price <= 0:
@@ -234,10 +238,10 @@ def predict_crypto(query: str, days: int = 7) -> Optional[Dict[str, Any]]:
     # Crypto trades 365 days/year
     latest_vol = safe_float(df["ret_1d"].rolling(20).std().iloc[-1], 0.04) * np.sqrt(365) * 100.0
 
-    # Multi-day horizon projection using empirical walk-forward residual quantiles scaled by sqrt(h)
+    # Multi-day horizon projection using empirical walk-forward residual quantiles (1d -> hd)
     last_date = pd.to_datetime(df.index[-1])
     mean_hist_ret = float(np.clip(ens_1d["mean_train_return"], -0.008, 0.008))
-    anchor_ret = direct_5d_daily if direct_5d_daily is not None else mean_hist_ret
+    anchor_ret = direct_hd_daily if direct_hd_daily is not None else mean_hist_ret
     forecast: List[Dict[str, Any]] = []
     running_price = last_price
 
@@ -245,8 +249,16 @@ def predict_crypto(query: str, days: int = 7) -> Optional[Dict[str, Any]]:
         decay = 0.80 ** (h - 1)
         step_ret = decay * base_daily_ret + (1.0 - decay) * (0.6 * anchor_ret + 0.4 * mean_hist_ret)
         running_price = running_price * (1.0 + step_ret)
-        low_px = max(running_price * 0.05, running_price * (1.0 + resid_q[0] * np.sqrt(h)))
-        high_px = max(low_px, running_price * (1.0 + resid_q[1] * np.sqrt(h)))
+        if resid_q_hd is not None and days > 1:
+            t = (h - 1) / (days - 1)
+            q_lo = (1.0 - t) * resid_q[0] + t * resid_q_hd[0]
+            q_hi = (1.0 - t) * resid_q[1] + t * resid_q_hd[1]
+        elif resid_q_hd is not None:
+            q_lo, q_hi = resid_q_hd[0], resid_q_hd[1]
+        else:
+            q_lo, q_hi = resid_q[0], resid_q[1]
+        low_px = max(running_price * 0.05, running_price * (1.0 + q_lo))
+        high_px = max(low_px, running_price * (1.0 + q_hi))
         f_date = (last_date + timedelta(days=h)).strftime("%Y-%m-%d")
         forecast.append({
             "date": f_date,
