@@ -735,7 +735,9 @@ function renderChart(dates, histPrices, sma20, sma50, targetData, volume, curren
  * Analyst Chat Interaction
  */
 async function sendMessage(msg) {
-  appendChatMessage(msg, "user");
+  const trimmed = msg.trim().slice(0, 500);
+  if (!trimmed) return;
+  appendChatMessage(trimmed, "user");
   const tempMsgId = appendChatMessage("Reviewing quantitative matrices and order levels...", "assistant", true);
 
   try {
@@ -743,11 +745,15 @@ async function sendMessage(msg) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        message: msg,
-        stock_data: activeStockData
+        message: trimmed,
+        ticker: activeStockData ? activeStockData.ticker : null
       })
     });
     const data = await res.json();
+    if (!res.ok) {
+      updateChatMessage(tempMsgId, data.detail || "Request rejected by server.");
+      return;
+    }
     updateChatMessage(tempMsgId, data.reply || "No response received.");
   } catch (err) {
     updateChatMessage(tempMsgId, "Unable to connect to the quantitative analyst service.");

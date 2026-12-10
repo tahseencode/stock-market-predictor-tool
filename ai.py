@@ -8,7 +8,7 @@ Features:
 - Ensemble Machine Learning (Random Forest + Gradient Boosting Regressor)
 - Return-based stationary modeling (avoids non-stationary autoregressive traps)
 - Expected Price, Directional Hit Rate (Win %), 95% Confidence Corridor, Support & Resistance
-- Integration with Google Gemini (via google.genai or google.generativeai) + Built-in offline analyst
+- Integration with Google Gemini (via google.genai) + Built-in offline analyst
 """
 
 import sys
@@ -1160,68 +1160,62 @@ risk bands, and directional edges.
 """
     return report
 
+GEMINI_SYSTEM_INSTRUCTION = (
+    "You are an elite quantitative financial analyst and stock market AI assistant. "
+    "You converse engagingly, professionally, and honestly. You provide clear explanations "
+    "of technical indicators (RSI, MACD, Bollinger Bands, ATR), expected price targets, "
+    "walk-forward out-of-sample metrics vs Always-Up and No-Change baselines, and empirical "
+    "95% prediction corridors for both US and Indian markets. Always emphasize risk management "
+    "and never claim guaranteed or 100% accurate predictions."
+)
+
+_GEMINI_CACHE: Dict[str, Any] = {"api_key": None, "client": None}
+
+
 def init_gemini():
-    """Initializes Google Gemini via google.genai or fallback to google.generativeai."""
+    """Initializes and caches a singleton Google Gemini client via the google.genai SDK."""
     api_key = os.environ.get("GEMINI_API_KEY")
     if not api_key:
         return None, None
-        
-    system_instruction = (
-        "You are an elite quantitative financial analyst and stock market AI chatbot. "
-        "You converse engagingly, professionally, and honestly. You provide clear explanations "
-        "of technical indicators (RSI, MACD, Bollinger Bands, ATR), expected price targets, "
-        "and 95% confidence corridors for both US and Indian markets. Always emphasize risk management."
-    )
-    
-    # Try new google.genai SDK first
+
+    if _GEMINI_CACHE["client"] is not None and _GEMINI_CACHE["api_key"] == api_key:
+        return "google.genai", _GEMINI_CACHE["client"]
+
     try:
         from google import genai
         client = genai.Client(api_key=api_key)
+        _GEMINI_CACHE["api_key"] = api_key
+        _GEMINI_CACHE["client"] = client
         return "google.genai", client
     except Exception:
-        pass
-        
-    # Fallback to legacy google.generativeai
-    try:
-        import google.generativeai as legacy_genai
-        legacy_genai.configure(api_key=api_key)
-        model = legacy_genai.GenerativeModel(
-            'gemini-1.5-flash',
-            system_instruction=system_instruction
-        )
-        chat_session = model.start_chat(history=[])
-        return "google.generativeai", chat_session
-    except Exception:
-        pass
-        
-    return None, None
+        return None, None
+
 
 def ask_gemini(client_type, client_obj, prompt: str) -> Optional[str]:
-    """Sends prompt to Gemini."""
-    if not client_obj:
+    """Sends prompt to Gemini using the google.genai SDK with system_instruction config."""
+    if not client_obj or client_type != "google.genai":
         return None
     try:
-        if client_type == "google.genai":
+        from google.genai import types
+        cfg = types.GenerateContentConfig(system_instruction=GEMINI_SYSTEM_INSTRUCTION)
+        response = client_obj.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=prompt,
+            config=cfg,
+        )
+        return response.text
+    except Exception:
+        try:
+            from google.genai import types
+            cfg = types.GenerateContentConfig(system_instruction=GEMINI_SYSTEM_INSTRUCTION)
             response = client_obj.models.generate_content(
-                model="gemini-2.5-flash",
-                contents=prompt
+                model="gemini-2.0-flash",
+                contents=prompt,
+                config=cfg,
             )
             return response.text
-        elif client_type == "google.generativeai":
-            response = client_obj.send_message(prompt)
-            return response.text
-    except Exception as e:
-        # Retry with 2.0 or 1.5 if model name failed
-        if client_type == "google.genai":
-            try:
-                response = client_obj.models.generate_content(
-                    model="gemini-2.0-flash",
-                    contents=prompt
-                )
-                return response.text
-            except Exception:
-                pass
-    return None
+        except Exception:
+            return None
 
 def run_chat_interface():
     """Interactive chatbot CLI."""

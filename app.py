@@ -10,11 +10,12 @@ from threading import Lock
 from typing import Optional, Dict, Any, Tuple
 from pathlib import Path
 
+from collections import defaultdict, deque
 from fastapi import FastAPI, Query, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 import requests
 import uvicorn
 
@@ -60,9 +61,59 @@ STATIC_DIR.mkdir(exist_ok=True)
 # Mount static files
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
+# Initialize Gemini client once at startup
+GEMINI_CLIENT_TYPE, GEMINI_CLIENT = init_gemini()
+
+# Per-IP sliding-window rate limiter for /api/chat
+CHAT_RATE_LIMIT = 15
+CHAT_RATE_WINDOW_SECONDS = 60
+_chat_ip_hits: Dict[str, deque] = defaultdict(deque)
+_rate_lock = Lock()
+
+
+def _check_chat_rate_limit(client_ip: str) -> None:
+    now = time.time()
+    with _rate_lock:
+        q = _chat_ip_hits[client_ip]
+        while q and now - q[0] > CHAT_RATE_WINDOW_SECONDS:
+            q.popleft()
+        if len(q) >= CHAT_RATE_LIMIT:
+            raise HTTPException(
+                status_code=429,
+                detail="Rate limit exceeded for analyst chat. Please wait a minute before sending more messages.",
+            )
+        q.append(now)
+
+
+def _lookup_server_stock_context(ticker: Optional[str]) -> Dict[str, Any]:
+    """Looks up server-computed prediction from cache (or computes & caches it); never trusts client-supplied numbers."""
+    if not ticker or not ticker.strip():
+        return {}
+    sym = ticker.strip().upper()
+    now = time.time()
+    prefix = f"{sym}_"
+    with cache_lock:
+        for k, (ts, data) in PREDICTION_CACHE.items():
+            if k.startswith(prefix) and (now - ts < CACHE_TTL_SECONDS):
+                return data
+    resolved = resolve_ticker(sym)
+    if not resolved:
+        return {}
+    with cache_lock:
+        for k, (ts, data) in PREDICTION_CACHE.items():
+            if k.startswith(f"{resolved.upper()}_") and (now - ts < CACHE_TTL_SECONDS):
+                return data
+    result = predict_stock(resolved)
+    if result:
+        with cache_lock:
+            PREDICTION_CACHE[f"{resolved.upper()}_auto"] = (now, result)
+        return result
+    return {}
+
+
 class ChatRequest(BaseModel):
-    message: str
-    stock_data: Optional[Dict[str, Any]] = None
+    message: str = Field(..., min_length=1, max_length=500)
+    ticker: Optional[str] = Field(None, max_length=32)
 
 @app.get("/")
 def serve_index():
@@ -295,33 +346,39 @@ def api_crypto(
     return result
 
 @app.post("/api/chat")
-def api_chat(req: ChatRequest):
+def api_chat(req: ChatRequest, request: Request):
     """
-    AI Chat endpoint: answers user questions with full quantitative context.
-    Uses Google Gemini if configured, or built-in quantitative intelligence.
+    AI Chat endpoint: answers user questions using server-verified quantitative context.
+    Enforces message length caps, per-IP rate limiting, and uses the startup Gemini client.
     """
+    client_ip = request.client.host if request.client else "unknown"
+    _check_chat_rate_limit(client_ip)
+
     user_msg = req.message.strip()
-    stock = req.stock_data or {}
-    
-    # 1. Try Gemini
-    client_type, gemini_client = init_gemini()
-    if gemini_client:
+    if not user_msg:
+        raise HTTPException(status_code=400, detail="Message cannot be empty.")
+
+    stock = _lookup_server_stock_context(req.ticker)
+
+    # 1. Try startup Gemini client (with system_instruction config in ai.py)
+    if GEMINI_CLIENT:
         context_str = ""
         if stock:
             cs = stock.get("currency_sym", "$")
             context_str = (
-                f"\n[ACTIVE STOCK CONTEXT]:"
+                f"\n[VERIFIED SERVER STOCK CONTEXT]:"
                 f"\nCompany: {stock.get('company_name')} ({stock.get('ticker')})"
                 f"\nCurrent Price: {cs}{stock.get('current_price', 0):,.2f}"
                 f"\nPredicted Next Close: {cs}{stock.get('predicted_price', 0):,.2f} ({stock.get('predicted_return_pct', 0):+.2f}%)"
                 f"\nSignal: {stock.get('signal')}"
-                f"\n95% Confidence Corridor: {cs}{stock.get('confidence_range_lower', 0):,.2f} to {cs}{stock.get('confidence_range_upper', 0):,.2f}"
-                f"\nDirectional Hit Rate: {stock.get('directional_hit_rate', 0):.1f}% | MAPE Error: {stock.get('mape', 0):.2f}%"
+                f"\n95% Empirical Corridor: {cs}{stock.get('confidence_range_lower', 0):,.2f} to {cs}{stock.get('confidence_range_upper', 0):,.2f}"
+                f"\nOOS Hit Rate (n={stock.get('n_test', 0)}): {stock.get('directional_hit_rate', 0):.1f}% vs Always-Up {stock.get('always_up_baseline', 50):.1f}%"
+                f"\nReturn MAE: {stock.get('mae_model_pct', 0):.2f}% vs No-Change {stock.get('mae_no_change_pct', 0):.2f}%"
                 f"\nRSI (14): {stock.get('rsi', 0):.1f} | ATR: {cs}{stock.get('atr', 0):,.2f} | Volatility: {stock.get('annualized_volatility_pct', 0):.1f}%"
                 f"\nSupport S1: {cs}{stock.get('support_s1', 0):,.2f} | Resistance R1: {cs}{stock.get('resistance_r1', 0):,.2f}"
             )
-        prompt = f"{user_msg}\n{context_str}"
-        gemini_reply = ask_gemini(client_type, gemini_client, prompt)
+        prompt = f"User question: {user_msg}\n{context_str}"
+        gemini_reply = ask_gemini(GEMINI_CLIENT_TYPE, GEMINI_CLIENT, prompt)
         if gemini_reply:
             return {"reply": gemini_reply, "source": "Gemini AI"}
 
