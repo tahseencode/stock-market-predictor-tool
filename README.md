@@ -18,7 +18,7 @@ Supports **Indian markets** (NSE, BSE, NIFTY 50, SENSEX in ₹), **US markets** 
 - **Fundamentals at a glance**: market cap (₹ Lakh Cr / $ Trillion), P/E ratio, beta, dividend yield, and a 52-week range bar showing where the current price sits.
 - **Technical indicators**: RSI (14) with overbought/oversold zones, Stochastic Oscillator (%K, %D), daily ATR, volatility %, and a pivot point ladder (R2, R1, Pivot, S1, S2).
 - **Consensus score**: a quick tally of bullish, neutral and bearish signals across moving averages and oscillators.
-- **Response caching**: results are cached in memory for 5 minutes, so repeat lookups come back almost instantly.
+- **Response caching**: results are cached in memory for 1 hour with per-ticker stampede locking, so repeat and concurrent lookups return quickly without redundant retraining.
 - **AI analyst chat**: a chat drawer in the dashboard (and a terminal chat mode) powered by Google Gemini, with a local quantitative fallback, for asking about valuation, explaining a forecast, or working out stop-loss levels.
 
 ---

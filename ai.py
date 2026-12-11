@@ -8,15 +8,23 @@ Features:
 - Ensemble Machine Learning (Random Forest + Gradient Boosting Regressor)
 - Return-based stationary modeling (avoids non-stationary autoregressive traps)
 - Expected Price, Directional Hit Rate (Win %), 95% Confidence Corridor, Support & Resistance
-- Integration with Google Gemini (via google.genai) + Built-in offline analyst
+- Integration with Google Gemini (via google.genai or google.generativeai) + Built-in offline analyst
 """
 
 import sys
 import os
 import re 
 import argparse
+import logging
 import warnings
 from typing import Dict, Any, Optional, Tuple
+
+logger = logging.getLogger(__name__)
+
+
+class PredictionUpstreamError(RuntimeError):
+    """Raised when an upstream market data fetch or model computation fails unexpectedly."""
+    pass
 
 import numpy as np
 import pandas as pd
@@ -881,11 +889,11 @@ def predict_stock(ticker: str) -> Optional[Dict[str, Any]]:
         except Exception:
             pass
             
-        # Download historical data (up to 3y)
-        hist = ticker_obj.history(period="3y", interval="1d")
+        # Download historical data (up to 10y for multi-regime learning)
+        hist = ticker_obj.history(period="10y", interval="1d")
         if hist.empty or len(hist) < 60:
             # Fallback to yf.download
-            hist = yf.download(ticker, period="3y", interval="1d", progress=False)
+            hist = yf.download(ticker, period="10y", interval="1d", progress=False)
             if hist.empty or len(hist) < 40:
                 return None
                 
@@ -1094,8 +1102,11 @@ def predict_stock(ticker: str) -> Optional[Dict[str, Any]]:
             'chart_data': chart_data
         }
         
+    except PredictionUpstreamError:
+        raise
     except Exception as e:
-        return None
+        logger.exception("Prediction failed for ticker %s", ticker)
+        raise PredictionUpstreamError(f"Upstream market data or model error for '{ticker}': {e}") from e
 
 def format_prediction_report(res: Dict[str, Any]) -> str:
     """Creates a formatted ASCII analysis card for terminal output."""
@@ -1312,7 +1323,11 @@ def run_chat_interface():
                 continue
 
             print(f"AI: Found symbol: {resolved_ticker}. Training quantitative ensemble on historical market data...")
-            result = predict_stock(resolved_ticker)
+            try:
+                result = predict_stock(resolved_ticker)
+            except PredictionUpstreamError as exc:
+                print(f"AI: Upstream error while analyzing '{resolved_ticker}': {exc}")
+                continue
             
             if result is None:
                 print(f"AI: Could not retrieve sufficient historical market data for '{resolved_ticker}'. Please check the symbol and try again.")
@@ -1361,7 +1376,11 @@ def main():
         if not resolved:
             print(f"Error: Unable to resolve ticker for '{args.ticker}'")
             sys.exit(1)
-        res = predict_stock(resolved)
+        try:
+            res = predict_stock(resolved)
+        except PredictionUpstreamError as exc:
+            print(f"Error: Upstream failure for '{resolved}': {exc}")
+            sys.exit(1)
         if not res:
             print(f"Error: Unable to compute prediction for '{resolved}'")
             sys.exit(1)

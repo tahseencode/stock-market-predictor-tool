@@ -3,10 +3,13 @@ FastAPI Web Server for Quantitative Stock Predictor AI
 Provides REST API endpoints and serves the modern interactive web frontend.
 """
 
+import logging
 import os
 import sys
 import time
 from threading import Lock
+
+logger = logging.getLogger(__name__)
 from typing import Optional, Dict, Any, Tuple
 from pathlib import Path
 
@@ -26,7 +29,8 @@ from ai import (
     POPULAR_ALIASES,
     init_gemini,
     ask_gemini,
-    get_currency_symbol
+    get_currency_symbol,
+    PredictionUpstreamError,
 )
 from crypto import (
     predict_crypto,
@@ -40,16 +44,27 @@ app = FastAPI(
     version="2.1.0"
 )
 
-# In-Memory Cache for fast sub-millisecond responses
+# In-Memory Cache for fast responses (1-hour TTL for daily-bar predictions) + per-key locks to prevent stampedes
 PREDICTION_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
-CACHE_TTL_SECONDS = 300  # 5 minutes
+CACHE_TTL_SECONDS = 3600  # 1 hour
 cache_lock = Lock()
+_key_locks: Dict[str, Lock] = {}
+_key_locks_guard = Lock()
 
-# Enable CORS
+
+def _get_key_lock(cache_key: str) -> Lock:
+    """Returns a dedicated Lock for a specific cache key to prevent duplicate concurrent model training."""
+    with _key_locks_guard:
+        if cache_key not in _key_locks:
+            _key_locks[cache_key] = Lock()
+        return _key_locks[cache_key]
+
+
+# Enable CORS (no cookies used, so allow_credentials is False)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -103,11 +118,22 @@ def _lookup_server_stock_context(ticker: Optional[str]) -> Dict[str, Any]:
         for k, (ts, data) in PREDICTION_CACHE.items():
             if k.startswith(f"{resolved.upper()}_") and (now - ts < CACHE_TTL_SECONDS):
                 return data
-    result = predict_stock(resolved)
-    if result:
+    cache_key = f"{resolved.upper()}_auto"
+    with _get_key_lock(cache_key):
         with cache_lock:
-            PREDICTION_CACHE[f"{resolved.upper()}_auto"] = (now, result)
-        return result
+            if cache_key in PREDICTION_CACHE:
+                ts, data = PREDICTION_CACHE[cache_key]
+                if now - ts < CACHE_TTL_SECONDS:
+                    return data
+        try:
+            result = predict_stock(resolved)
+        except PredictionUpstreamError:
+            logger.exception("Failed server-side stock context lookup for %s", resolved)
+            return {}
+        if result:
+            with cache_lock:
+                PREDICTION_CACHE[cache_key] = (time.time(), result)
+            return result
     return {}
 
 
@@ -270,35 +296,46 @@ def api_predict(
         )
         
     cache_key = f"{resolved_sym.upper()}_{market or 'auto'}"
-    now = time.time()
-    with cache_lock:
-        if cache_key in PREDICTION_CACHE:
-            cached_time, cached_data = PREDICTION_CACHE[cache_key]
-            if now - cached_time < CACHE_TTL_SECONDS:
-                return {
-                    "success": True,
-                    "ticker": resolved_sym,
-                    "data": cached_data,
-                    "cached": True
+    with _get_key_lock(cache_key):
+        now = time.time()
+        with cache_lock:
+            if cache_key in PREDICTION_CACHE:
+                cached_time, cached_data = PREDICTION_CACHE[cache_key]
+                if now - cached_time < CACHE_TTL_SECONDS:
+                    return {
+                        "success": True,
+                        "ticker": resolved_sym,
+                        "data": cached_data,
+                        "cached": True
+                    }
+
+        try:
+            result = predict_stock(resolved_sym)
+        except PredictionUpstreamError as exc:
+            return JSONResponse(
+                status_code=502,
+                content={
+                    "success": False,
+                    "error": f"Upstream market data or model error while analyzing '{resolved_sym}': {exc}"
                 }
+            )
 
-    result = predict_stock(resolved_sym)
-    if not result:
-        return JSONResponse(
-            status_code=404,
-            content={
-                "success": False,
-                "error": f"Insufficient historical trading data available for '{resolved_sym}'."
-            }
-        )
+        if not result:
+            return JSONResponse(
+                status_code=404,
+                content={
+                    "success": False,
+                    "error": f"Insufficient historical trading data available for '{resolved_sym}'."
+                }
+            )
 
-    with cache_lock:
-        PREDICTION_CACHE[cache_key] = (now, result)
-        if len(PREDICTION_CACHE) > 200:
-            oldest = sorted(PREDICTION_CACHE.keys(), key=lambda k: PREDICTION_CACHE[k][0])[:50]
-            for ok in oldest:
-                del PREDICTION_CACHE[ok]
-        
+        with cache_lock:
+            PREDICTION_CACHE[cache_key] = (time.time(), result)
+            if len(PREDICTION_CACHE) > 200:
+                oldest = sorted(PREDICTION_CACHE.keys(), key=lambda k: PREDICTION_CACHE[k][0])[:50]
+                for ok in oldest:
+                    del PREDICTION_CACHE[ok]
+
     return {
         "success": True,
         "ticker": resolved_sym,
@@ -322,26 +359,34 @@ def api_crypto(
         raise HTTPException(status_code=400, detail=f"Invalid crypto symbol '{symbol}'.")
 
     cache_key = f"CRYPTO_{resolved.upper()}_{days}"
-    now = time.time()
-    with cache_lock:
-        if cache_key in PREDICTION_CACHE:
-            cached_time, cached_data = PREDICTION_CACHE[cache_key]
-            if now - cached_time < CACHE_TTL_SECONDS:
-                return cached_data
+    with _get_key_lock(cache_key):
+        now = time.time()
+        with cache_lock:
+            if cache_key in PREDICTION_CACHE:
+                cached_time, cached_data = PREDICTION_CACHE[cache_key]
+                if now - cached_time < CACHE_TTL_SECONDS:
+                    return cached_data
 
-    result = predict_crypto(resolved, days=days)
-    if not result:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Could not retrieve sufficient market data for '{resolved}'. Try BTC, ETH, SOL, BNB, or XRP."
-        )
+        try:
+            result = predict_crypto(resolved, days=days)
+        except PredictionUpstreamError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=f"Upstream market data or model error while analyzing '{resolved}': {exc}"
+            )
 
-    with cache_lock:
-        PREDICTION_CACHE[cache_key] = (now, result)
-        if len(PREDICTION_CACHE) > 200:
-            oldest = sorted(PREDICTION_CACHE.keys(), key=lambda k: PREDICTION_CACHE[k][0])[:50]
-            for ok in oldest:
-                del PREDICTION_CACHE[ok]
+        if not result:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Could not retrieve sufficient market data for '{resolved}'. Try BTC, ETH, SOL, BNB, or XRP."
+            )
+
+        with cache_lock:
+            PREDICTION_CACHE[cache_key] = (time.time(), result)
+            if len(PREDICTION_CACHE) > 200:
+                oldest = sorted(PREDICTION_CACHE.keys(), key=lambda k: PREDICTION_CACHE[k][0])[:50]
+                for ok in oldest:
+                    del PREDICTION_CACHE[ok]
 
     return result
 

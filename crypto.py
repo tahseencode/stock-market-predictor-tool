@@ -4,6 +4,7 @@ Supports major cryptocurrencies (BTC, ETH, SOL, BNB, XRP, DOGE, ADA, AVAX, etc.)
 using Yahoo Finance daily OHLCV data and an Ensemble ML model (RandomForest + GradientBoosting).
 """
 
+import logging
 from datetime import timedelta
 from typing import Dict, Any, Optional, List
 
@@ -11,7 +12,15 @@ import numpy as np
 import pandas as pd
 import yfinance as yf
 
-from ai import calculate_technical_indicators, train_and_predict_ensemble, FEATURE_COLS, safe_float
+from ai import (
+    calculate_technical_indicators,
+    train_and_predict_ensemble,
+    FEATURE_COLS,
+    safe_float,
+    PredictionUpstreamError,
+)
+
+logger = logging.getLogger(__name__)
 
 CRYPTO_ALIASES: Dict[str, str] = {
     "btc": "BTC-USD",
@@ -186,135 +195,141 @@ def predict_crypto(query: str, days: int = 7) -> Optional[Dict[str, Any]]:
     if not ticker:
         return None
 
-    ticker_obj = yf.Ticker(ticker)
-    name = ticker
     try:
-        info = ticker_obj.info or {}
-        name = info.get("shortName") or info.get("longName") or ticker
-    except Exception:
-        pass
+        ticker_obj = yf.Ticker(ticker)
+        name = ticker
+        try:
+            info = ticker_obj.info or {}
+            name = info.get("shortName") or info.get("longName") or ticker
+        except Exception:
+            pass
 
-    hist = ticker_obj.history(period="3y", interval="1d")
-    if hist.empty or len(hist) < 60:
-        hist = yf.download(ticker, period="3y", interval="1d", progress=False)
-        if hist.empty or len(hist) < 40:
+        hist = ticker_obj.history(period="10y", interval="1d")
+        if hist.empty or len(hist) < 60:
+            hist = yf.download(ticker, period="10y", interval="1d", progress=False)
+            if hist.empty or len(hist) < 40:
+                return None
+
+        df = calculate_technical_indicators(hist)
+
+        ens_1d = train_and_predict_ensemble(df, FEATURE_COLS, target_col="target_return", horizon=1)
+        if not ens_1d:
             return None
 
-    df = calculate_technical_indicators(hist)
+        direction_acc = ens_1d["directional_hit_rate"]
+        always_up_baseline = ens_1d["always_up_baseline"]
+        mae_model_pct = ens_1d["mae_model"] * 100.0
+        mae_no_change_pct = ens_1d["mae_no_change"] * 100.0
+        mape = ens_1d["mape"]
+        mape_no_change = ens_1d["mape_no_change"]
+        n_test = ens_1d["n_test"]
+        beats_direction_baseline = ens_1d["beats_direction_baseline"]
+        beats_mae_baseline = ens_1d["beats_mae_baseline"]
+        beats_baseline = ens_1d["beats_baseline"]
+        resid_q = ens_1d["resid_q"]
+        base_daily_ret = float(np.clip(ens_1d["pred_return"], -0.10, 0.10))
 
-    ens_1d = train_and_predict_ensemble(df, FEATURE_COLS, target_col="target_return", horizon=1)
-    if not ens_1d:
-        return None
+        # Direct target-horizon ensemble (gap=max(days, 5)) for empirical multi-day residual quantiles
+        target_h_col = f"target_return_{days}d"
+        df[target_h_col] = (df["Close"].shift(-days) / df["Close"]) - 1.0
+        ens_hd = train_and_predict_ensemble(df, FEATURE_COLS, target_col=target_h_col, horizon=days)
+        direct_hd_daily = None
+        resid_q_hd = None
+        if ens_hd:
+            direct_hd_ret = float(np.clip(ens_hd["pred_return"], -0.50, 0.50))
+            direct_hd_daily = (1.0 + direct_hd_ret) ** (1.0 / days) - 1.0
+            resid_q_hd = ens_hd["resid_q"]
 
-    direction_acc = ens_1d["directional_hit_rate"]
-    always_up_baseline = ens_1d["always_up_baseline"]
-    mae_model_pct = ens_1d["mae_model"] * 100.0
-    mae_no_change_pct = ens_1d["mae_no_change"] * 100.0
-    mape = ens_1d["mape"]
-    mape_no_change = ens_1d["mape_no_change"]
-    n_test = ens_1d["n_test"]
-    beats_direction_baseline = ens_1d["beats_direction_baseline"]
-    beats_mae_baseline = ens_1d["beats_mae_baseline"]
-    beats_baseline = ens_1d["beats_baseline"]
-    resid_q = ens_1d["resid_q"]
-    base_daily_ret = float(np.clip(ens_1d["pred_return"], -0.10, 0.10))
+        last_price = safe_float(df["Close"].iloc[-1], 0.0)
+        if last_price <= 0:
+            return None
+        latest_rsi = safe_float(df["rsi_14"].iloc[-1], 50.0)
+        latest_atr = safe_float(df["atr_raw"].iloc[-1], last_price * 0.03)
+        # Crypto trades 365 days/year
+        latest_vol = safe_float(df["ret_1d"].rolling(20).std().iloc[-1], 0.04) * np.sqrt(365) * 100.0
 
-    # Direct target-horizon ensemble (gap=max(days, 5)) for empirical multi-day residual quantiles
-    target_h_col = f"target_return_{days}d"
-    df[target_h_col] = (df["Close"].shift(-days) / df["Close"]) - 1.0
-    ens_hd = train_and_predict_ensemble(df, FEATURE_COLS, target_col=target_h_col, horizon=days)
-    direct_hd_daily = None
-    resid_q_hd = None
-    if ens_hd:
-        direct_hd_ret = float(np.clip(ens_hd["pred_return"], -0.50, 0.50))
-        direct_hd_daily = (1.0 + direct_hd_ret) ** (1.0 / days) - 1.0
-        resid_q_hd = ens_hd["resid_q"]
+        # Multi-day horizon projection using empirical walk-forward residual quantiles (1d -> hd)
+        last_date = pd.to_datetime(df.index[-1])
+        mean_hist_ret = float(np.clip(ens_1d["mean_train_return"], -0.008, 0.008))
+        anchor_ret = direct_hd_daily if direct_hd_daily is not None else mean_hist_ret
+        forecast: List[Dict[str, Any]] = []
+        running_price = last_price
 
-    last_price = safe_float(df["Close"].iloc[-1], 0.0)
-    if last_price <= 0:
-        return None
-    latest_rsi = safe_float(df["rsi_14"].iloc[-1], 50.0)
-    latest_atr = safe_float(df["atr_raw"].iloc[-1], last_price * 0.03)
-    # Crypto trades 365 days/year
-    latest_vol = safe_float(df["ret_1d"].rolling(20).std().iloc[-1], 0.04) * np.sqrt(365) * 100.0
+        for h in range(1, days + 1):
+            decay = 0.80 ** (h - 1)
+            step_ret = decay * base_daily_ret + (1.0 - decay) * (0.6 * anchor_ret + 0.4 * mean_hist_ret)
+            running_price = running_price * (1.0 + step_ret)
+            if resid_q_hd is not None and days > 1:
+                t = (h - 1) / (days - 1)
+                q_lo = (1.0 - t) * resid_q[0] + t * resid_q_hd[0]
+                q_hi = (1.0 - t) * resid_q[1] + t * resid_q_hd[1]
+            elif resid_q_hd is not None:
+                q_lo, q_hi = resid_q_hd[0], resid_q_hd[1]
+            else:
+                q_lo, q_hi = resid_q[0], resid_q[1]
+            low_px = max(running_price * 0.05, running_price * (1.0 + q_lo))
+            high_px = max(low_px, running_price * (1.0 + q_hi))
+            f_date = (last_date + timedelta(days=h)).strftime("%Y-%m-%d")
+            forecast.append({
+                "date": f_date,
+                "price": round(float(running_price), 6 if running_price < 1 else 2),
+                "low": round(float(low_px), 6 if low_px < 1 else 2),
+                "high": round(float(high_px), 6 if high_px < 1 else 2),
+            })
 
-    # Multi-day horizon projection using empirical walk-forward residual quantiles (1d -> hd)
-    last_date = pd.to_datetime(df.index[-1])
-    mean_hist_ret = float(np.clip(ens_1d["mean_train_return"], -0.008, 0.008))
-    anchor_ret = direct_hd_daily if direct_hd_daily is not None else mean_hist_ret
-    forecast: List[Dict[str, Any]] = []
-    running_price = last_price
-
-    for h in range(1, days + 1):
-        decay = 0.80 ** (h - 1)
-        step_ret = decay * base_daily_ret + (1.0 - decay) * (0.6 * anchor_ret + 0.4 * mean_hist_ret)
-        running_price = running_price * (1.0 + step_ret)
-        if resid_q_hd is not None and days > 1:
-            t = (h - 1) / (days - 1)
-            q_lo = (1.0 - t) * resid_q[0] + t * resid_q_hd[0]
-            q_hi = (1.0 - t) * resid_q[1] + t * resid_q_hd[1]
-        elif resid_q_hd is not None:
-            q_lo, q_hi = resid_q_hd[0], resid_q_hd[1]
+        final_price = forecast[-1]["price"]
+        predicted_change_pct = ((final_price / last_price) - 1.0) * 100.0
+        if beats_baseline:
+            signal = _compute_signal(predicted_change_pct, latest_rsi)
         else:
-            q_lo, q_hi = resid_q[0], resid_q[1]
-        low_px = max(running_price * 0.05, running_price * (1.0 + q_lo))
-        high_px = max(low_px, running_price * (1.0 + q_hi))
-        f_date = (last_date + timedelta(days=h)).strftime("%Y-%m-%d")
-        forecast.append({
-            "date": f_date,
-            "price": round(float(running_price), 6 if running_price < 1 else 2),
-            "low": round(float(low_px), 6 if low_px < 1 else 2),
-            "high": round(float(high_px), 6 if high_px < 1 else 2),
-        })
+            signal = "NEUTRAL (MODEL <= BASELINE)"
 
-    final_price = forecast[-1]["price"]
-    predicted_change_pct = ((final_price / last_price) - 1.0) * 100.0
-    if beats_baseline:
-        signal = _compute_signal(predicted_change_pct, latest_rsi)
-    else:
-        signal = "NEUTRAL (MODEL <= BASELINE)"
+        # Historical slice (last 180 days) with SMA 20 & SMA 50
+        hist_df = df.tail(180).copy()
+        sma20_series = df["Close"].rolling(20, min_periods=1).mean().tail(180)
+        sma50_series = df["Close"].rolling(50, min_periods=1).mean().tail(180)
+        precision = 6 if last_price < 1 else 2
 
-    # Historical slice (last 180 days) with SMA 20 & SMA 50
-    hist_df = df.tail(180).copy()
-    sma20_series = df["Close"].rolling(20, min_periods=1).mean().tail(180)
-    sma50_series = df["Close"].rolling(50, min_periods=1).mean().tail(180)
-    precision = 6 if last_price < 1 else 2
+        history: List[Dict[str, Any]] = []
+        for idx, row in hist_df.iterrows():
+            dt_str = idx.strftime("%Y-%m-%d") if hasattr(idx, "strftime") else str(idx)[:10]
+            history.append({
+                "date": dt_str,
+                "close": round(float(row["Close"]), precision),
+                "sma20": round(float(sma20_series.loc[idx]), precision),
+                "sma50": round(float(sma50_series.loc[idx]), precision),
+                "volume": int(row["Volume"]) if not pd.isna(row["Volume"]) else 0,
+            })
 
-    history: List[Dict[str, Any]] = []
-    for idx, row in hist_df.iterrows():
-        dt_str = idx.strftime("%Y-%m-%d") if hasattr(idx, "strftime") else str(idx)[:10]
-        history.append({
-            "date": dt_str,
-            "close": round(float(row["Close"]), precision),
-            "sma20": round(float(sma20_series.loc[idx]), precision),
-            "sma50": round(float(sma50_series.loc[idx]), precision),
-            "volume": int(row["Volume"]) if not pd.isna(row["Volume"]) else 0,
-        })
-
-    return {
-        "symbol": ticker,
-        "base_symbol": ticker.split("-")[0],
-        "name": name,
-        "last_price": round(last_price, precision),
-        "signal": signal,
-        "predicted_change_pct": round(predicted_change_pct, 2),
-        "backtest_direction_accuracy_pct": round(direction_acc, 1),
-        "always_up_baseline_pct": round(always_up_baseline, 1),
-        "mae_model_pct": round(mae_model_pct, 2),
-        "mae_no_change_pct": round(mae_no_change_pct, 2),
-        "backtest_1d_mape_pct": round(mape, 2),
-        "mape_no_change_pct": round(mape_no_change, 2),
-        "n_test": n_test,
-        "beats_direction_baseline": beats_direction_baseline,
-        "beats_mae_baseline": beats_mae_baseline,
-        "beats_baseline": beats_baseline,
-        "rsi": round(latest_rsi, 1),
-        "atr": round(latest_atr, precision),
-        "annualized_volatility_pct": round(latest_vol, 1),
-        "history": history,
-        "forecast": forecast,
-        "disclaimer": (
-            "Cryptocurrency markets are highly volatile and trade 24/7. Forecasts reflect statistical "
-            "ensemble patterns on historical daily returns and are not financial advice."
-        ),
-    }
+        return {
+            "symbol": ticker,
+            "base_symbol": ticker.split("-")[0],
+            "name": name,
+            "last_price": round(last_price, precision),
+            "signal": signal,
+            "predicted_change_pct": round(predicted_change_pct, 2),
+            "backtest_direction_accuracy_pct": round(direction_acc, 1),
+            "always_up_baseline_pct": round(always_up_baseline, 1),
+            "mae_model_pct": round(mae_model_pct, 2),
+            "mae_no_change_pct": round(mae_no_change_pct, 2),
+            "backtest_1d_mape_pct": round(mape, 2),
+            "mape_no_change_pct": round(mape_no_change, 2),
+            "n_test": n_test,
+            "beats_direction_baseline": beats_direction_baseline,
+            "beats_mae_baseline": beats_mae_baseline,
+            "beats_baseline": beats_baseline,
+            "rsi": round(latest_rsi, 1),
+            "atr": round(latest_atr, precision),
+            "annualized_volatility_pct": round(latest_vol, 1),
+            "history": history,
+            "forecast": forecast,
+            "disclaimer": (
+                "Cryptocurrency markets are highly volatile and trade 24/7. Forecasts reflect statistical "
+                "ensemble patterns on historical daily returns and are not financial advice."
+            ),
+        }
+    except PredictionUpstreamError:
+        raise
+    except Exception as exc:
+        logger.exception("Crypto prediction failed for %s", ticker)
+        raise PredictionUpstreamError(f"Upstream crypto data or model error for '{ticker}': {exc}") from exc
