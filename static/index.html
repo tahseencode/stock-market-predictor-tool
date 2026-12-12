@@ -124,7 +124,7 @@
         </button>
       </div>
 
-      <!-- Market Status Badges -->
+      <!-- Market Status Badges & Theme Toggle -->
       <div class="header-badges">
         <div class="market-indicator">
           <span class="dot in"></span>
@@ -139,6 +139,11 @@
           <span id="aiStatusText">Ensemble ML Online</span>
         </div>
       </div>
+
+      <button type="button" id="themeToggleBtn" class="theme-toggle-btn" title="Toggle Light / Dark Theme" aria-label="Toggle Light or Dark Theme">
+        <i class="fa-solid fa-moon" id="themeToggleIcon"></i>
+        <span id="themeToggleText">Dark</span>
+      </button>
     </div>
   </header>
 
@@ -228,16 +233,23 @@
 
       <!-- Error Banner -->
       <div id="errorBanner" class="error-banner" style="display: none;">
-        <i class="fa-solid fa-circle-exclamation"></i>
-        <div id="errorMessage">Unable to fetch ticker data.</div>
+        <div class="error-banner-left">
+          <i class="fa-solid fa-circle-exclamation"></i>
+          <div id="errorMessage">Unable to fetch ticker data.</div>
+        </div>
+        <button type="button" id="errorRetryBtn" class="error-retry-btn">Retry</button>
       </div>
 
-      <!-- Loading State -->
-      <div id="loadingState" class="loading-container" style="display: none;">
-        <div class="loading-spinner"></div>
-        <div class="loading-title" id="loadingText">Retrieving Market Data & Training Models...</div>
-        <div class="loading-subtitle">
-          Analyzing stationary technical ratios, historical volatility, and running dual ensemble regressions.
+      <!-- Loading Skeleton State -->
+      <div id="loadingState" class="skeleton-stack" style="display: none;">
+        <div class="skeleton-card">
+          <div class="skeleton-line sm"></div>
+          <div class="skeleton-line lg"></div>
+          <div class="skeleton-box"></div>
+        </div>
+        <div class="skeleton-card">
+          <div class="skeleton-line sm"></div>
+          <div class="skeleton-chart"></div>
         </div>
       </div>
 
@@ -257,8 +269,14 @@
               <h1 id="companyName" class="company-title">Reliance Industries Limited</h1>
             </div>
 
-            <div id="signalBadge" class="signal-pill">
-              <span id="signalText">BULLISH ACCUMULATION</span>
+            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+              <button type="button" id="saveWatchlistBtn" class="save-watchlist-btn" title="Save to localStorage Watchlist">
+                <i class="fa-regular fa-star" id="saveWatchlistIcon"></i>
+                <span id="saveWatchlistText">Watchlist</span>
+              </button>
+              <div id="signalBadge" class="signal-pill">
+                <span id="signalText">BULLISH ACCUMULATION</span>
+              </div>
             </div>
           </div>
 
@@ -443,6 +461,29 @@
               <!-- Ensemble Specification Strip -->
               <div style="font-size: 11px; color: var(--text-muted); padding-top: 10px; border-top: 1px solid var(--border-subtle);">
                 Architecture: <b style="color: var(--purple-vibrant);">RandomForest + ExtraTrees + Huber GradientBoosting + Ridge</b> evaluated via 5-fold walk-forward <code>TimeSeriesSplit</code> (<code>gap=max(horizon, 5)</code>). Intervals use empirical [2.5%, 97.5%] OOS residual quantiles.
+              </div>
+            </div>
+
+            <!-- Model vs Actual Backtest Chart -->
+            <div class="card" style="margin-top: 16px;">
+              <div class="card-header-row">
+                <div class="card-title-group">
+                  <h3 class="card-title">Walk-Forward Model vs Actual Price (Out-of-Sample)</h3>
+                  <p class="card-subtitle">Comparing past out-of-sample 1-day model predictions against actual closing prices</p>
+                </div>
+                <div class="chart-legend-strip">
+                  <div class="legend-item">
+                    <span class="legend-line close"></span>
+                    <span>Actual Close</span>
+                  </div>
+                  <div class="legend-item">
+                    <span class="legend-line sma20"></span>
+                    <span>Model Predicted</span>
+                  </div>
+                </div>
+              </div>
+              <div class="chart-container">
+                <canvas id="backtestChart"></canvas>
               </div>
             </div>
           </div>
@@ -711,16 +752,23 @@
 
       <!-- Crypto Error Banner -->
       <div id="cryptoErrorBanner" class="error-banner" style="display: none;">
-        <i class="fa-solid fa-circle-exclamation"></i>
-        <div id="cryptoErrorMessage">Unable to fetch crypto data.</div>
+        <div class="error-banner-left">
+          <i class="fa-solid fa-circle-exclamation"></i>
+          <div id="cryptoErrorMessage">Unable to fetch crypto data.</div>
+        </div>
+        <button type="button" id="cryptoRetryBtn" class="error-retry-btn">Retry</button>
       </div>
 
-      <!-- Crypto Loading State -->
-      <div id="cryptoLoadingState" class="loading-container" style="display: none;">
-        <div class="loading-spinner"></div>
-        <div class="loading-title">Training Crypto Ensemble & Projecting Trajectory...</div>
-        <div class="loading-subtitle">
-          Downloading 24/7 daily market data from Yahoo Finance and computing multi-day confidence bounds.
+      <!-- Crypto Loading Skeleton State -->
+      <div id="cryptoLoadingState" class="skeleton-stack" style="display: none;">
+        <div class="skeleton-card">
+          <div class="skeleton-line sm"></div>
+          <div class="skeleton-line lg"></div>
+          <div class="skeleton-box"></div>
+        </div>
+        <div class="skeleton-card">
+          <div class="skeleton-line sm"></div>
+          <div class="skeleton-chart"></div>
         </div>
       </div>
 
@@ -737,8 +785,14 @@
               <h3 class="card-title" id="cryptoTitle">Bitcoin (BTC-USD)</h3>
               <p class="card-subtitle">4-Model ensemble · 5-fold walk-forward TimeSeriesSplit</p>
             </div>
-            <div id="cryptoSignalPill" class="signal-pill">
-              <span id="cryptoSignalText">MODERATE BUY</span>
+            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+              <button type="button" id="saveCryptoWatchlistBtn" class="save-watchlist-btn" title="Save coin to localStorage Watchlist">
+                <i class="fa-regular fa-star" id="saveCryptoWatchlistIcon"></i>
+                <span id="saveCryptoWatchlistText">Watchlist</span>
+              </button>
+              <div id="cryptoSignalPill" class="signal-pill">
+                <span id="cryptoSignalText">MODERATE BUY</span>
+              </div>
             </div>
           </div>
 
@@ -801,6 +855,29 @@
 
           <div class="chart-container">
             <canvas id="cryptoChart"></canvas>
+          </div>
+        </div>
+
+        <!-- Crypto Model vs Actual Backtest Chart -->
+        <div class="card">
+          <div class="card-header-row">
+            <div class="card-title-group">
+              <h3 class="card-title">Walk-Forward Model vs Actual Price (Out-of-Sample)</h3>
+              <p class="card-subtitle">Past out-of-sample 1-day model predictions vs actual closing prices</p>
+            </div>
+            <div class="chart-legend-strip">
+              <div class="legend-item">
+                <span class="legend-line close"></span>
+                <span>Actual Close</span>
+              </div>
+              <div class="legend-item">
+                <span class="legend-line sma20"></span>
+                <span>Model Predicted</span>
+              </div>
+            </div>
+          </div>
+          <div class="chart-container">
+            <canvas id="cryptoBacktestChart"></canvas>
           </div>
         </div>
 

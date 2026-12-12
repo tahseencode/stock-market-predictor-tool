@@ -318,6 +318,7 @@ def predict_crypto(query: str, days: int = 7) -> Optional[Dict[str, Any]]:
             "beats_direction_baseline": beats_direction_baseline,
             "beats_mae_baseline": beats_mae_baseline,
             "beats_baseline": beats_baseline,
+            "backtest_series": ens_1d.get("backtest_series", {"dates": [], "actual": [], "predicted": []}),
             "rsi": round(latest_rsi, 1),
             "atr": round(latest_atr, precision),
             "annualized_volatility_pct": round(latest_vol, 1),

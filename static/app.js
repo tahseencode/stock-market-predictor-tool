@@ -4,11 +4,16 @@
  */
 
 let activeStockData = null;
+let activeCryptoData = null;
 let priceChartInstance = null;
+let backtestChartInstance = null;
+let cryptoBacktestChartInstance = null;
 let fullChartData = null;
 let currentTimeframe = "6M";
 let stockRequestSeq = 0;
 let cryptoRequestSeq = 0;
+let lastStockQuery = { query: "Reliance", market: "in" };
+let lastCryptoQuery = { symbol: "BTC", days: 7 };
 
 // DOM Elements
 const searchForm = document.getElementById("searchForm");
@@ -104,10 +109,12 @@ const cryptoResults = document.getElementById("cryptoResults");
  * Initialize Application
  */
 document.addEventListener("DOMContentLoaded", () => {
+  initTheme();
   fetchSystemStatus();
   setupModeSwitcher();
   setupEventListeners();
   setupCryptoListeners();
+  setupWatchlistStorage();
   setupTabNavigation();
   setupKeyboardShortcuts();
 
@@ -176,9 +183,12 @@ function setupTabNavigation() {
         targetPane.classList.add("active");
       }
 
-      // Re-trigger chart layout if switching to chart tab
+      // Re-trigger chart layout if switching to chart or targets tab
       if (targetId === "tab-chart" && priceChartInstance) {
         priceChartInstance.resize();
+      }
+      if (targetId === "tab-targets" && backtestChartInstance) {
+        backtestChartInstance.resize();
       }
     });
   });
@@ -325,6 +335,7 @@ function hideSuggestions() {
  * Core Stock Analysis API Call
  */
 async function analyzeStock(query, market = null) {
+  lastStockQuery = { query, market };
   const reqId = ++stockRequestSeq;
   showLoading();
   hideError();
@@ -553,6 +564,18 @@ function renderStockData(data) {
   if (fullChartData) {
     renderFilteredChart(fullChartData, cs, currentTimeframe);
   }
+
+  // Render Walk-Forward Model vs Actual Backtest Chart
+  if (data.backtest_series && data.backtest_series.dates && data.backtest_series.dates.length) {
+    backtestChartInstance = renderBacktestChart(
+      "backtestChart",
+      backtestChartInstance,
+      data.backtest_series,
+      (val) => `${cs}${formatNumber(val)}`
+    );
+  }
+
+  updateSaveWatchlistBtn();
 }
 
 /**
@@ -927,6 +950,7 @@ function setupCryptoListeners() {
 }
 
 async function analyzeCrypto(symbol, days = 7) {
+  lastCryptoQuery = { symbol, days };
   const reqId = ++cryptoRequestSeq;
   cryptoLoadingState.style.display = "flex";
   cryptoResults.style.display = "none";
@@ -971,6 +995,7 @@ function formatCryptoPrice(n) {
 }
 
 function renderCryptoData(d, days) {
+  activeCryptoData = d;
   const pctClass = d.predicted_change_pct > 0.5 ? "val-up" : d.predicted_change_pct < -0.5 ? "val-down" : "val-flat";
   const sign = d.predicted_change_pct > 0 ? "+" : "";
 
@@ -1038,6 +1063,16 @@ function renderCryptoData(d, days) {
   });
 
   renderCryptoChart(d);
+
+  if (d.backtest_series && d.backtest_series.dates && d.backtest_series.dates.length) {
+    cryptoBacktestChartInstance = renderBacktestChart(
+      "cryptoBacktestChart",
+      cryptoBacktestChartInstance,
+      d.backtest_series,
+      (val) => formatCryptoPrice(val)
+    );
+  }
+  updateSaveCryptoWatchlistBtn();
 }
 
 function renderCryptoChart(d) {
@@ -1210,4 +1245,290 @@ function renderCryptoChart(d) {
       },
     },
   });
+}
+
+/* ==========================================================================
+   Model-vs-Actual Backtest Chart, Theme Toggle, Retry & localStorage Watchlist
+   ========================================================================== */
+
+function getChartColors() {
+  const isDark = document.documentElement.getAttribute("data-theme") === "dark";
+  return {
+    grid: isDark ? "rgba(168, 85, 247, 0.14)" : "rgba(147, 51, 234, 0.08)",
+    tickX: isDark ? "#a79bc2" : "#64748b",
+    tickY: isDark ? "#e2d9f3" : "#334155",
+    actual: isDark ? "#00ff66" : "#059669",
+    pred: isDark ? "#c084fc" : "#7c3aed",
+  };
+}
+
+function renderBacktestChart(canvasId, prevInstance, series, formatFn) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas) return prevInstance;
+  if (prevInstance) prevInstance.destroy();
+
+  const c = getChartColors();
+  return new Chart(canvas.getContext("2d"), {
+    type: "line",
+    data: {
+      labels: series.dates,
+      datasets: [
+        {
+          label: "Actual Close",
+          data: series.actual,
+          borderColor: c.actual,
+          borderWidth: 2,
+          pointRadius: 0,
+          tension: 0.15,
+          fill: false,
+        },
+        {
+          label: "Walk-Forward Model Predicted",
+          data: series.predicted,
+          borderColor: c.pred,
+          borderWidth: 1.8,
+          borderDash: [4, 3],
+          pointRadius: 0,
+          tension: 0.15,
+          fill: false,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: "rgba(15, 23, 42, 0.95)",
+          titleColor: "#ffffff",
+          bodyColor: "#f1f5f9",
+          borderColor: "rgba(124, 58, 237, 0.4)",
+          borderWidth: 1,
+          padding: 10,
+          callbacks: {
+            label: (ctx) => `${ctx.dataset.label}: ${formatFn(ctx.raw)}`,
+          },
+        },
+      },
+      scales: {
+        x: {
+          grid: { color: c.grid },
+          ticks: { color: c.tickX, font: { size: 11, family: "'JetBrains Mono', monospace" }, maxTicksLimit: 8 },
+        },
+        y: {
+          position: "right",
+          grid: { color: c.grid },
+          ticks: {
+            color: c.tickY,
+            font: { size: 11, family: "'JetBrains Mono', monospace" },
+            callback: (val) => formatFn(val),
+          },
+        },
+      },
+    },
+  });
+}
+
+function initTheme() {
+  const saved = localStorage.getItem("marketpulse_theme") || "light";
+  applyTheme(saved);
+
+  const btn = document.getElementById("themeToggleBtn");
+  if (btn) {
+    btn.addEventListener("click", () => {
+      const current = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+      const next = current === "dark" ? "light" : "dark";
+      localStorage.setItem("marketpulse_theme", next);
+      applyTheme(next);
+      // Re-render charts so grid/tick colors match the active theme
+      if (fullChartData && activeStockData) {
+        renderFilteredChart(fullChartData, activeStockData.currency_sym || "$", currentTimeframe);
+        if (activeStockData.backtest_series && activeStockData.backtest_series.dates) {
+          const cs = activeStockData.currency_sym || "$";
+          backtestChartInstance = renderBacktestChart(
+            "backtestChart",
+            backtestChartInstance,
+            activeStockData.backtest_series,
+            (val) => `${cs}${formatNumber(val)}`
+          );
+        }
+      }
+      if (activeCryptoData) {
+        renderCryptoChart(activeCryptoData);
+        if (activeCryptoData.backtest_series && activeCryptoData.backtest_series.dates) {
+          cryptoBacktestChartInstance = renderBacktestChart(
+            "cryptoBacktestChart",
+            cryptoBacktestChartInstance,
+            activeCryptoData.backtest_series,
+            (val) => formatCryptoPrice(val)
+          );
+        }
+      }
+    });
+  }
+}
+
+function applyTheme(theme) {
+  const icon = document.getElementById("themeToggleIcon");
+  const text = document.getElementById("themeToggleText");
+  if (theme === "dark") {
+    document.documentElement.setAttribute("data-theme", "dark");
+    if (icon) icon.className = "fa-solid fa-sun";
+    if (text) text.textContent = "Light";
+  } else {
+    document.documentElement.removeAttribute("data-theme");
+    if (icon) icon.className = "fa-solid fa-moon";
+    if (text) text.textContent = "Dark";
+  }
+}
+
+function getSavedList(key) {
+  try {
+    const raw = localStorage.getItem(key);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function saveList(key, arr) {
+  try {
+    localStorage.setItem(key, JSON.stringify(arr.slice(0, 20)));
+  } catch (e) {}
+}
+
+function setupWatchlistStorage() {
+  renderCustomStockWatchlist();
+  renderCustomCryptoWatchlist();
+
+  const saveStockBtn = document.getElementById("saveWatchlistBtn");
+  if (saveStockBtn) {
+    saveStockBtn.addEventListener("click", () => {
+      if (!activeStockData || !activeStockData.ticker) return;
+      const list = getSavedList("marketpulse_watchlist");
+      const idx = list.findIndex((item) => item.ticker === activeStockData.ticker);
+      if (idx >= 0) {
+        list.splice(idx, 1);
+      } else {
+        const mkt = (activeStockData.ticker.includes(".NS") || activeStockData.ticker.includes(".BO")) ? "in" : "us";
+        list.unshift({ ticker: activeStockData.ticker, label: activeStockData.ticker.split(".")[0], market: mkt });
+      }
+      saveList("marketpulse_watchlist", list);
+      renderCustomStockWatchlist();
+      updateSaveWatchlistBtn();
+    });
+  }
+
+  const saveCryptoBtn = document.getElementById("saveCryptoWatchlistBtn");
+  if (saveCryptoBtn) {
+    saveCryptoBtn.addEventListener("click", () => {
+      if (!activeCryptoData || !activeCryptoData.base_symbol) return;
+      const coin = activeCryptoData.base_symbol.toUpperCase();
+      const list = getSavedList("marketpulse_crypto_watchlist");
+      const idx = list.indexOf(coin);
+      if (idx >= 0) list.splice(idx, 1);
+      else list.unshift(coin);
+      saveList("marketpulse_crypto_watchlist", list);
+      renderCustomCryptoWatchlist();
+      updateSaveCryptoWatchlistBtn();
+    });
+  }
+
+  const retryBtn = document.getElementById("errorRetryBtn");
+  if (retryBtn) {
+    retryBtn.addEventListener("click", () => {
+      analyzeStock(lastStockQuery.query, lastStockQuery.market);
+    });
+  }
+
+  const cryptoRetryBtn = document.getElementById("cryptoRetryBtn");
+  if (cryptoRetryBtn) {
+    cryptoRetryBtn.addEventListener("click", () => {
+      analyzeCrypto(lastCryptoQuery.symbol, lastCryptoQuery.days);
+    });
+  }
+}
+
+function renderCustomStockWatchlist() {
+  const bar = document.querySelector("#equitiesView .watchlist-bar");
+  if (!bar) return;
+  bar.querySelectorAll(".custom-saved-chip").forEach((el) => el.remove());
+
+  const list = getSavedList("marketpulse_watchlist");
+  list.forEach((item) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "quick-chip custom-saved-chip";
+    btn.setAttribute("data-ticker", item.ticker);
+    btn.setAttribute("data-market", item.market || "");
+    btn.innerHTML = `<span>★ ${escapeHtml(item.label || item.ticker)}</span><span class="chip-remove" title="Remove">&times;</span>`;
+    btn.addEventListener("click", (e) => {
+      if (e.target.classList.contains("chip-remove")) {
+        e.stopPropagation();
+        const updated = getSavedList("marketpulse_watchlist").filter((x) => x.ticker !== item.ticker);
+        saveList("marketpulse_watchlist", updated);
+        renderCustomStockWatchlist();
+        updateSaveWatchlistBtn();
+        return;
+      }
+      tickerInput.value = item.ticker;
+      if (item.market) marketFilter.value = item.market;
+      analyzeStock(item.ticker, item.market || null);
+    });
+    bar.appendChild(btn);
+  });
+}
+
+function renderCustomCryptoWatchlist() {
+  const bar = document.querySelector("#cryptoView .watchlist-bar");
+  if (!bar) return;
+  bar.querySelectorAll(".custom-saved-chip").forEach((el) => el.remove());
+
+  const list = getSavedList("marketpulse_crypto_watchlist");
+  list.forEach((coin) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "quick-chip crypto-chip custom-saved-chip";
+    btn.setAttribute("data-coin", coin);
+    btn.innerHTML = `<span>★ ${escapeHtml(coin)}</span><span class="chip-remove" title="Remove">&times;</span>`;
+    btn.addEventListener("click", (e) => {
+      if (e.target.classList.contains("chip-remove")) {
+        e.stopPropagation();
+        const updated = getSavedList("marketpulse_crypto_watchlist").filter((x) => x !== coin);
+        saveList("marketpulse_crypto_watchlist", updated);
+        renderCustomCryptoWatchlist();
+        updateSaveCryptoWatchlistBtn();
+        return;
+      }
+      cryptoInput.value = coin;
+      analyzeCrypto(coin, cryptoDays.value);
+    });
+    bar.appendChild(btn);
+  });
+}
+
+function updateSaveWatchlistBtn() {
+  const icon = document.getElementById("saveWatchlistIcon");
+  const text = document.getElementById("saveWatchlistText");
+  const btn = document.getElementById("saveWatchlistBtn");
+  if (!btn || !activeStockData) return;
+  const isSaved = getSavedList("marketpulse_watchlist").some((item) => item.ticker === activeStockData.ticker);
+  btn.classList.toggle("saved", isSaved);
+  if (icon) icon.className = isSaved ? "fa-solid fa-star" : "fa-regular fa-star";
+  if (text) text.textContent = isSaved ? "Saved" : "Watchlist";
+}
+
+function updateSaveCryptoWatchlistBtn() {
+  const icon = document.getElementById("saveCryptoWatchlistIcon");
+  const text = document.getElementById("saveCryptoWatchlistText");
+  const btn = document.getElementById("saveCryptoWatchlistBtn");
+  if (!btn || !activeCryptoData) return;
+  const coin = (activeCryptoData.base_symbol || "").toUpperCase();
+  const isSaved = getSavedList("marketpulse_crypto_watchlist").includes(coin);
+  btn.classList.toggle("saved", isSaved);
+  if (icon) icon.className = isSaved ? "fa-solid fa-star" : "fa-regular fa-star";
+  if (text) text.textContent = isSaved ? "Saved" : "Watchlist";
 }

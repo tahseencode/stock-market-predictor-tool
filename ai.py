@@ -826,6 +826,13 @@ def train_and_predict_ensemble(
         _fit_with_weights(mdl, X, y_all_w, sw_all)
         pred_return += last_weights[name] * safe_float(mdl.predict(latest_features_df)[0], 0.0)
 
+    oos_dates = [d.strftime("%Y-%m-%d") if hasattr(d, "strftime") else str(d)[:10] for d in y_oos.index]
+    backtest_series = {
+        "dates": oos_dates[-120:],
+        "actual": [round(safe_float(v, 0.0), 4) for v in oos_actual_prices[-120:]],
+        "predicted": [round(safe_float(v, 0.0), 4) for v in oos_pred_prices[-120:]],
+    }
+
     return {
         "pred_return": safe_float(pred_return, 0.0),
         "directional_hit_rate": safe_float(hit_rate, 50.0),
@@ -839,6 +846,7 @@ def train_and_predict_ensemble(
         "beats_direction_baseline": beats_direction_baseline,
         "beats_mae_baseline": beats_mae_baseline,
         "beats_baseline": beats_baseline,
+        "backtest_series": backtest_series,
         "mean_train_return": safe_float(y.mean(), 0.0),
         "weights": last_weights,
     }
@@ -1076,6 +1084,7 @@ def predict_stock(ticker: str) -> Optional[Dict[str, Any]]:
             'beats_direction_baseline': beats_direction_baseline,
             'beats_mae_baseline': beats_mae_baseline,
             'beats_baseline': beats_baseline,
+            'backtest_series': ens_1d.get('backtest_series', {'dates': [], 'actual': [], 'predicted': []}),
             'confidence_range_lower': range_lower,
             'confidence_range_upper': range_upper,
             'confidence_5d_lower': range_5d_lower,
