@@ -37,6 +37,18 @@ from crypto import (
     resolve_crypto_symbol,
     CRYPTO_ALIASES
 )
+from auth import (
+    SESSION_COOKIE_NAME,
+    SESSION_TTL_SECONDS,
+    init_auth_db,
+    register_user,
+    authenticate_user,
+    create_session,
+    get_session_user,
+    revoke_session,
+    list_users,
+    toggle_user_active,
+)
 
 app = FastAPI(
     title="QuantPulse Stock Predictor API",
@@ -76,8 +88,9 @@ STATIC_DIR.mkdir(exist_ok=True)
 # Mount static files
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
-# Initialize Gemini client once at startup
+# Initialize Gemini client & Auth SQLite DB once at startup
 GEMINI_CLIENT_TYPE, GEMINI_CLIENT = init_gemini()
+init_auth_db()
 
 # Per-IP sliding-window rate limiter for /api/chat
 CHAT_RATE_LIMIT = 15
@@ -140,6 +153,130 @@ def _lookup_server_stock_context(ticker: Optional[str]) -> Dict[str, Any]:
 class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=500)
     ticker: Optional[str] = Field(None, max_length=32)
+
+
+class AuthLoginRequest(BaseModel):
+    username: str = Field(..., min_length=1, max_length=64)
+    password: str = Field(..., min_length=1, max_length=128)
+    login_type: Optional[str] = Field(None, pattern="^(user|admin)$")
+
+
+class AuthRegisterRequest(BaseModel):
+    username: str = Field(..., min_length=3, max_length=32)
+    password: str = Field(..., min_length=6, max_length=128)
+
+
+def _current_user(request: Request) -> Optional[Dict[str, Any]]:
+    token = request.cookies.get(SESSION_COOKIE_NAME)
+    return get_session_user(token)
+
+
+def _require_admin(request: Request) -> Dict[str, Any]:
+    user = _current_user(request)
+    if not user:
+        raise HTTPException(status_code=401, detail="Authentication required.")
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Admin privileges required.")
+    return user
+
+
+@app.post("/api/auth/register")
+def api_register(req: AuthRegisterRequest):
+    """Registers a new normal user account and issues an HttpOnly session cookie."""
+    try:
+        user = register_user(req.username, req.password)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    token = create_session(user["username"], user["role"])
+    resp = JSONResponse({"success": True, "user": user})
+    resp.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        max_age=SESSION_TTL_SECONDS,
+        httponly=True,
+        samesite="lax",
+    )
+    return resp
+
+
+@app.post("/api/auth/login")
+def api_login(req: AuthLoginRequest):
+    """Authenticates either a Normal User or an Admin account based on login_type."""
+    user = authenticate_user(req.username, req.password, expected_role=req.login_type)
+    if not user:
+        role_label = "admin" if req.login_type == "admin" else "user"
+        raise HTTPException(
+            status_code=401,
+            detail=f"Invalid {role_label} username or password.",
+        )
+
+    token = create_session(user["username"], user["role"])
+    resp = JSONResponse({"success": True, "user": user})
+    resp.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        max_age=SESSION_TTL_SECONDS,
+        httponly=True,
+        samesite="lax",
+    )
+    return resp
+
+
+@app.post("/api/auth/logout")
+def api_logout(request: Request):
+    """Revokes the active session token and clears the session cookie."""
+    revoke_session(request.cookies.get(SESSION_COOKIE_NAME))
+    resp = JSONResponse({"success": True})
+    resp.delete_cookie(key=SESSION_COOKIE_NAME)
+    return resp
+
+
+@app.get("/api/auth/me")
+def api_auth_me(request: Request):
+    """Returns the currently authenticated user or null."""
+    user = _current_user(request)
+    return {"authenticated": user is not None, "user": user}
+
+
+@app.get("/api/admin/overview")
+def api_admin_overview(request: Request):
+    """Admin-only dashboard telemetry: cache entries, users list, and system status."""
+    admin = _require_admin(request)
+    with cache_lock:
+        cache_keys = list(PREDICTION_CACHE.keys())
+    users = list_users()
+    return {
+        "admin": admin["username"],
+        "cache_entries": len(cache_keys),
+        "cached_keys": cache_keys[:30],
+        "cache_ttl_seconds": CACHE_TTL_SECONDS,
+        "gemini_connected": bool(GEMINI_CLIENT),
+        "users": users,
+    }
+
+
+@app.post("/api/admin/cache/clear")
+def api_admin_clear_cache(request: Request):
+    """Admin-only endpoint to flush the in-memory prediction cache."""
+    _require_admin(request)
+    with cache_lock:
+        cleared = len(PREDICTION_CACHE)
+        PREDICTION_CACHE.clear()
+    return {"success": True, "cleared_entries": cleared}
+
+
+@app.post("/api/admin/users/{username}/toggle")
+def api_admin_toggle_user(username: str, request: Request):
+    """Admin-only endpoint to enable or disable a normal user account."""
+    admin = _require_admin(request)
+    try:
+        updated = toggle_user_active(username, acting_admin=admin["username"])
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"success": True, "user": updated}
 
 @app.get("/")
 def serve_index():

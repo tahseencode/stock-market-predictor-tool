@@ -140,10 +140,32 @@
         </div>
       </div>
 
-      <button type="button" id="themeToggleBtn" class="theme-toggle-btn" title="Toggle Light / Dark Theme" aria-label="Toggle Light or Dark Theme">
-        <i class="fa-solid fa-moon" id="themeToggleIcon"></i>
-        <span id="themeToggleText">Dark</span>
-      </button>
+      <div class="header-actions">
+        <div id="authUserPill" class="auth-user-pill" style="display: none;">
+          <i class="fa-solid fa-user" id="authUserIcon"></i>
+          <span id="authUsernameText">user</span>
+          <span id="authRoleTag" class="role-tag">USER</span>
+        </div>
+
+        <button type="button" id="adminPanelBtn" class="theme-toggle-btn" style="display: none;" title="Open Admin Panel">
+          <i class="fa-solid fa-shield-halved" style="color: var(--neon-green);"></i>
+          <span>Admin</span>
+        </button>
+
+        <button type="button" id="authOpenBtn" class="theme-toggle-btn" title="Sign In or Register">
+          <i class="fa-solid fa-right-to-bracket"></i>
+          <span>Sign In</span>
+        </button>
+
+        <button type="button" id="logoutBtn" class="theme-toggle-btn" style="display: none;" title="Sign Out">
+          <i class="fa-solid fa-right-from-bracket"></i>
+        </button>
+
+        <button type="button" id="themeToggleBtn" class="theme-toggle-btn" title="Toggle Light / Dark Theme" aria-label="Toggle Light or Dark Theme">
+          <i class="fa-solid fa-moon" id="themeToggleIcon"></i>
+          <span id="themeToggleText">Dark</span>
+        </button>
+      </div>
     </div>
   </header>
 
@@ -922,6 +944,94 @@
 
   </main>
 
+</div>
+
+<!-- Auth Modal (Normal Login / Admin Login / Register) -->
+<div id="authModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
+  <div class="modal-card">
+    <div class="modal-header">
+      <h2 id="authModalTitle" class="modal-title">Account Access</h2>
+      <button type="button" id="authCloseBtn" class="modal-close-btn" aria-label="Close">
+        <i class="fa-solid fa-xmark"></i>
+      </button>
+    </div>
+
+    <div class="auth-tabs">
+      <button type="button" class="auth-tab-btn active" data-auth-mode="user">Normal Login</button>
+      <button type="button" class="auth-tab-btn" data-auth-mode="admin">Admin Login</button>
+      <button type="button" class="auth-tab-btn" data-auth-mode="register">Register</button>
+    </div>
+
+    <div id="authErrorBox" class="auth-error"></div>
+
+    <form id="authForm" class="auth-form">
+      <div class="auth-field">
+        <label for="authUsername">Username</label>
+        <input type="text" id="authUsername" required autocomplete="username" placeholder="Enter username">
+      </div>
+      <div class="auth-field">
+        <label for="authPassword">Password</label>
+        <input type="password" id="authPassword" required autocomplete="current-password" placeholder="Enter password">
+      </div>
+      <div id="authHintBox" class="auth-hint">
+        Demo Normal User: <code>user</code> / <code>user123</code> · Or switch to Register to create your own account.
+      </div>
+      <button type="submit" id="authSubmitBtn" class="search-btn" style="justify-content: center;">
+        <span id="authSubmitText">Sign In as User</span>
+      </button>
+    </form>
+  </div>
+</div>
+
+<!-- Admin Panel Modal -->
+<div id="adminModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="adminModalTitle">
+  <div class="modal-card wide">
+    <div class="modal-header">
+      <h2 id="adminModalTitle" class="modal-title">
+        <i class="fa-solid fa-shield-halved" style="color: var(--neon-green); margin-right: 6px;"></i>
+        Admin Control Panel
+      </h2>
+      <button type="button" id="adminCloseBtn" class="modal-close-btn" aria-label="Close">
+        <i class="fa-solid fa-xmark"></i>
+      </button>
+    </div>
+
+    <div class="metric-grid-3">
+      <div class="metric-tile">
+        <span class="metric-tile-label">Cached Predictions</span>
+        <span id="adminCacheCount" class="metric-tile-value">--</span>
+      </div>
+      <div class="metric-tile">
+        <span class="metric-tile-label">Registered Accounts</span>
+        <span id="adminUserCount" class="metric-tile-value">--</span>
+      </div>
+      <div class="metric-tile">
+        <span class="metric-tile-label">Cache TTL</span>
+        <span id="adminCacheTtl" class="metric-tile-value">--</span>
+      </div>
+    </div>
+
+    <div style="display: flex; justify-content: flex-end; gap: 10px;">
+      <button type="button" id="adminClearCacheBtn" class="search-btn">
+        <i class="fa-solid fa-broom"></i>
+        <span>Clear Prediction Cache</span>
+      </button>
+    </div>
+
+    <div class="crypto-table-wrap">
+      <table class="crypto-table">
+        <thead>
+          <tr>
+            <th>Username</th>
+            <th>Role</th>
+            <th>Status</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody id="adminUsersBody"></tbody>
+      </table>
+    </div>
+  </div>
 </div>
 
 <!-- Application Logic -->

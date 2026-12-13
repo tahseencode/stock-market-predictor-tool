@@ -110,6 +110,7 @@ const cryptoResults = document.getElementById("cryptoResults");
  */
 document.addEventListener("DOMContentLoaded", () => {
   initTheme();
+  initAuth();
   fetchSystemStatus();
   setupModeSwitcher();
   setupEventListeners();
@@ -1531,4 +1532,207 @@ function updateSaveCryptoWatchlistBtn() {
   btn.classList.toggle("saved", isSaved);
   if (icon) icon.className = isSaved ? "fa-solid fa-star" : "fa-regular fa-star";
   if (text) text.textContent = isSaved ? "Saved" : "Watchlist";
+}
+
+/* ==========================================================================
+   Authentication (Normal User + Admin Login) & Admin Panel
+   ========================================================================== */
+
+let currentAuthMode = "user";
+let currentUser = null;
+
+async function initAuth() {
+  const authModal = document.getElementById("authModal");
+  const adminModal = document.getElementById("adminModal");
+  const authOpenBtn = document.getElementById("authOpenBtn");
+  const authCloseBtn = document.getElementById("authCloseBtn");
+  const logoutBtn = document.getElementById("logoutBtn");
+  const adminPanelBtn = document.getElementById("adminPanelBtn");
+  const adminCloseBtn = document.getElementById("adminCloseBtn");
+  const authForm = document.getElementById("authForm");
+  const authErrorBox = document.getElementById("authErrorBox");
+  const authClearCacheBtn = document.getElementById("adminClearCacheBtn");
+
+  if (authOpenBtn) authOpenBtn.addEventListener("click", () => openAuthModal("user"));
+  if (authCloseBtn) authCloseBtn.addEventListener("click", () => authModal.classList.remove("open"));
+  if (adminCloseBtn) adminCloseBtn.addEventListener("click", () => adminModal.classList.remove("open"));
+
+  if (authModal) {
+    authModal.addEventListener("click", (e) => {
+      if (e.target === authModal) authModal.classList.remove("open");
+    });
+  }
+  if (adminModal) {
+    adminModal.addEventListener("click", (e) => {
+      if (e.target === adminModal) adminModal.classList.remove("open");
+    });
+  }
+
+  document.querySelectorAll(".auth-tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => setAuthMode(btn.getAttribute("data-auth-mode")));
+  });
+
+  if (authForm) {
+    authForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      authErrorBox.style.display = "none";
+      const username = document.getElementById("authUsername").value.trim();
+      const password = document.getElementById("authPassword").value;
+
+      const endpoint = currentAuthMode === "register" ? "/api/auth/register" : "/api/auth/login";
+      const payload = currentAuthMode === "register"
+        ? { username, password }
+        : { username, password, login_type: currentAuthMode };
+
+      try {
+        const res = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          authErrorBox.textContent = data.detail || "Authentication failed.";
+          authErrorBox.style.display = "block";
+          return;
+        }
+        currentUser = data.user;
+        updateAuthUI();
+        authModal.classList.remove("open");
+        authForm.reset();
+      } catch (err) {
+        authErrorBox.textContent = "Network error while contacting auth service.";
+        authErrorBox.style.display = "block";
+      }
+    });
+  }
+
+  if (logoutBtn) {
+    logoutBtn.addEventListener("click", async () => {
+      await fetch("/api/auth/logout", { method: "POST" });
+      currentUser = null;
+      updateAuthUI();
+      if (adminModal) adminModal.classList.remove("open");
+    });
+  }
+
+  if (adminPanelBtn) {
+    adminPanelBtn.addEventListener("click", () => loadAdminOverview());
+  }
+
+  if (authClearCacheBtn) {
+    authClearCacheBtn.addEventListener("click", async () => {
+      await fetch("/api/admin/cache/clear", { method: "POST" });
+      loadAdminOverview();
+    });
+  }
+
+  try {
+    const res = await fetch("/api/auth/me");
+    const data = await res.json();
+    currentUser = data.authenticated ? data.user : null;
+    updateAuthUI();
+  } catch (e) {
+    updateAuthUI();
+  }
+}
+
+function openAuthModal(mode = "user") {
+  setAuthMode(mode);
+  const authModal = document.getElementById("authModal");
+  const authErrorBox = document.getElementById("authErrorBox");
+  if (authErrorBox) authErrorBox.style.display = "none";
+  if (authModal) authModal.classList.add("open");
+}
+
+function setAuthMode(mode) {
+  currentAuthMode = mode;
+  document.querySelectorAll(".auth-tab-btn").forEach((b) => {
+    b.classList.toggle("active", b.getAttribute("data-auth-mode") === mode);
+  });
+  const submitText = document.getElementById("authSubmitText");
+  const hintBox = document.getElementById("authHintBox");
+  const passInput = document.getElementById("authPassword");
+  if (mode === "admin") {
+    if (submitText) submitText.textContent = "Sign In as Admin";
+    if (hintBox) hintBox.innerHTML = "Admin Login requires an administrator account (default: <code>admin</code> / <code>admin123</code> or <code>ADMIN_PASSWORD</code> env var).";
+    if (passInput) passInput.setAttribute("autocomplete", "current-password");
+  } else if (mode === "register") {
+    if (submitText) submitText.textContent = "Create Normal User Account";
+    if (hintBox) hintBox.innerHTML = "Choose a username (3–32 chars) and password (min 6 chars) to create a standard user account.";
+    if (passInput) passInput.setAttribute("autocomplete", "new-password");
+  } else {
+    if (submitText) submitText.textContent = "Sign In as User";
+    if (hintBox) hintBox.innerHTML = "Demo Normal User: <code>user</code> / <code>user123</code> · Or switch to Register to create your own account.";
+    if (passInput) passInput.setAttribute("autocomplete", "current-password");
+  }
+}
+
+function updateAuthUI() {
+  const pill = document.getElementById("authUserPill");
+  const unameEl = document.getElementById("authUsernameText");
+  const roleTag = document.getElementById("authRoleTag");
+  const icon = document.getElementById("authUserIcon");
+  const openBtn = document.getElementById("authOpenBtn");
+  const logoutBtn = document.getElementById("logoutBtn");
+  const adminBtn = document.getElementById("adminPanelBtn");
+
+  if (currentUser) {
+    const isAdmin = currentUser.role === "admin";
+    if (pill) {
+      pill.style.display = "inline-flex";
+      pill.classList.toggle("is-admin", isAdmin);
+    }
+    if (unameEl) unameEl.textContent = currentUser.username;
+    if (roleTag) roleTag.textContent = isAdmin ? "ADMIN" : "USER";
+    if (icon) icon.className = isAdmin ? "fa-solid fa-shield-halved" : "fa-solid fa-user";
+    if (openBtn) openBtn.style.display = "none";
+    if (logoutBtn) logoutBtn.style.display = "inline-flex";
+    if (adminBtn) adminBtn.style.display = isAdmin ? "inline-flex" : "none";
+  } else {
+    if (pill) pill.style.display = "none";
+    if (openBtn) openBtn.style.display = "inline-flex";
+    if (logoutBtn) logoutBtn.style.display = "none";
+    if (adminBtn) adminBtn.style.display = "none";
+  }
+}
+
+async function loadAdminOverview() {
+  const adminModal = document.getElementById("adminModal");
+  try {
+    const res = await fetch("/api/admin/overview");
+    if (!res.ok) return;
+    const data = await res.json();
+
+    document.getElementById("adminCacheCount").textContent = data.cache_entries;
+    document.getElementById("adminUserCount").textContent = data.users.length;
+    document.getElementById("adminCacheTtl").textContent = `${Math.round(data.cache_ttl_seconds / 60)}m`;
+
+    const tbody = document.getElementById("adminUsersBody");
+    tbody.innerHTML = "";
+    data.users.forEach((u) => {
+      const tr = document.createElement("tr");
+      const actionHtml = u.role === "admin"
+        ? `<span style="color: var(--text-muted); font-size: 11px;">Protected</span>`
+        : `<button type="button" class="quick-chip toggle-user-btn" data-uname="${escapeHtml(u.username)}">${u.is_active ? "Disable" : "Enable"}</button>`;
+
+      tr.innerHTML = `
+        <td>${escapeHtml(u.username)}</td>
+        <td><span class="role-tag">${escapeHtml(u.role)}</span></td>
+        <td class="${u.is_active ? "up" : "down"}">${u.is_active ? "Active" : "Disabled"}</td>
+        <td>${actionHtml}</td>
+      `;
+      tbody.appendChild(tr);
+    });
+
+    tbody.querySelectorAll(".toggle-user-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const uname = btn.getAttribute("data-uname");
+        await fetch(`/api/admin/users/${encodeURIComponent(uname)}/toggle`, { method: "POST" });
+        loadAdminOverview();
+      });
+    });
+
+    if (adminModal) adminModal.classList.add("open");
+  } catch (e) {}
 }
