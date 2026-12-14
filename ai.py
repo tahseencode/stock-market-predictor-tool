@@ -1014,13 +1014,14 @@ def predict_stock(ticker: str) -> Optional[Dict[str, Any]]:
 
         # Chart Data for Frontend (full history up to 252 trading days)
         chart_slice = df.iloc[-252:].copy() if len(df) >= 252 else df.copy()
+        px_prec = 4 if current_close < 1 else 2
         dates_list = [d.strftime('%Y-%m-%d') if hasattr(d, 'strftime') else str(d)[:10] for d in chart_slice.index]
-        close_list = [round(float(p), 2) for p in chart_slice['Close']]
+        close_list = [round(safe_float(p, current_close), px_prec) for p in chart_slice['Close']]
         sma20_series = df['Close'].rolling(20, min_periods=5).mean().reindex(chart_slice.index)
         sma50_series = df['Close'].rolling(50, min_periods=10).mean().reindex(chart_slice.index)
-        sma20_list = [round(float(p), 2) if not np.isnan(p) else None for p in sma20_series]
-        sma50_list = [round(float(p), 2) if not np.isnan(p) else None for p in sma50_series]
-        volume_list = [int(v) if not np.isnan(v) else 0 for v in chart_slice['Volume']]
+        sma20_list = [round(float(p), px_prec) if pd.notna(p) and np.isfinite(p) else None for p in sma20_series]
+        sma50_list = [round(float(p), px_prec) if pd.notna(p) and np.isfinite(p) else None for p in sma50_series]
+        volume_list = [int(safe_float(v, 0.0)) for v in chart_slice['Volume']]
         
         # Next projected date (1 business day after last date)
         try:

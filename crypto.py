@@ -293,12 +293,14 @@ def predict_crypto(query: str, days: int = 7) -> Optional[Dict[str, Any]]:
         history: List[Dict[str, Any]] = []
         for idx, row in hist_df.iterrows():
             dt_str = idx.strftime("%Y-%m-%d") if hasattr(idx, "strftime") else str(idx)[:10]
+            s20 = sma20_series.loc[idx]
+            s50 = sma50_series.loc[idx]
             history.append({
                 "date": dt_str,
-                "close": round(float(row["Close"]), precision),
-                "sma20": round(float(sma20_series.loc[idx]), precision),
-                "sma50": round(float(sma50_series.loc[idx]), precision),
-                "volume": int(row["Volume"]) if not pd.isna(row["Volume"]) else 0,
+                "close": round(safe_float(row["Close"], last_price), precision),
+                "sma20": round(float(s20), precision) if pd.notna(s20) and np.isfinite(s20) else None,
+                "sma50": round(float(s50), precision) if pd.notna(s50) and np.isfinite(s50) else None,
+                "volume": int(safe_float(row["Volume"], 0.0)),
             })
 
         return {

@@ -23,7 +23,6 @@ const submitBtn = document.getElementById("submitBtn");
 const suggestionsDropdown = document.getElementById("suggestionsDropdown");
 
 const loadingState = document.getElementById("loadingState");
-const loadingText = document.getElementById("loadingText");
 const errorBanner = document.getElementById("errorBanner");
 const errorMessage = document.getElementById("errorMessage");
 const resultsSection = document.getElementById("resultsSection");
@@ -385,9 +384,10 @@ function renderStockData(data) {
   // Sync active watchlist pill
   document.querySelectorAll("#equitiesView .quick-chip").forEach((chip) => {
     const chipTicker = (chip.getAttribute("data-ticker") || "").toLowerCase();
-    const symBase = (data.ticker || "").split(".")[0].toLowerCase();
+    const fullTicker = (data.ticker || "").toLowerCase();
+    const symBase = fullTicker.split(".")[0];
     const compLower = (data.company_name || "").toLowerCase();
-    const isMatch = chipTicker === symBase || (chipTicker && compLower.includes(chipTicker));
+    const isMatch = chipTicker === fullTicker || chipTicker === symBase || (chipTicker && compLower.includes(chipTicker));
     chip.classList.toggle("active", isMatch);
   });
 
@@ -619,6 +619,8 @@ function renderChart(dates, histPrices, sma20, sma50, targetData, volume, curren
     priceChartInstance.destroy();
   }
 
+  const c = getChartColors();
+
   // Volume Bar Colors: Green for up sessions, Magenta for down sessions
   const volumeColors = [];
   for (let i = 0; i < histPrices.length - 1; i++) {
@@ -730,14 +732,14 @@ function renderChart(dates, histPrices, sma20, sma50, targetData, volume, curren
       },
       scales: {
         x: {
-          grid: { color: "rgba(147, 51, 234, 0.08)" },
-          ticks: { color: "#64748b", font: { size: 11, family: "'JetBrains Mono', monospace" }, maxTicksLimit: 8 }
+          grid: { color: c.grid },
+          ticks: { color: c.tickX, font: { size: 11, family: "'JetBrains Mono', monospace" }, maxTicksLimit: 8 }
         },
         y: {
           position: "right",
-          grid: { color: "rgba(147, 51, 234, 0.08)" },
+          grid: { color: c.grid },
           ticks: {
-            color: "#334155",
+            color: c.tickY,
             font: { size: 11, family: "'JetBrains Mono', monospace" },
             callback: (val) => `${currencySym}${formatNumber(val)}`
           }
@@ -911,8 +913,9 @@ function setupModeSwitcher() {
         if (!cryptoLoadedOnce) {
           cryptoLoadedOnce = true;
           analyzeCrypto(cryptoInput.value.trim() || "BTC", cryptoDays.value);
-        } else if (cryptoChartInstance) {
-          cryptoChartInstance.resize();
+        } else {
+          if (cryptoChartInstance) cryptoChartInstance.resize();
+          if (cryptoBacktestChartInstance) cryptoBacktestChartInstance.resize();
         }
       } else {
         cryptoView.classList.remove("active");
@@ -1085,6 +1088,10 @@ function renderCryptoChart(d) {
     cryptoChartInstance.destroy();
   }
 
+  const c = getChartColors();
+
+  // Volume Bar Colors: Green for up sessions, Magenta for down sessions
+
   const H = d.history.length;
   const F = d.forecast.length;
   const pad = (n) => new Array(n).fill(null);
@@ -1223,14 +1230,14 @@ function renderCryptoChart(d) {
       },
       scales: {
         x: {
-          grid: { color: "rgba(147, 51, 234, 0.08)" },
-          ticks: { color: "#64748b", font: { size: 11, family: "'JetBrains Mono', monospace" }, maxTicksLimit: 9 },
+          grid: { color: c.grid },
+          ticks: { color: c.tickX, font: { size: 11, family: "'JetBrains Mono', monospace" }, maxTicksLimit: 9 },
         },
         y: {
           position: "right",
-          grid: { color: "rgba(147, 51, 234, 0.08)" },
+          grid: { color: c.grid },
           ticks: {
-            color: "#334155",
+            color: c.tickY,
             font: { size: 11, family: "'JetBrains Mono', monospace" },
             callback: (val) => formatCryptoPrice(val),
           },

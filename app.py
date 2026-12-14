@@ -241,10 +241,11 @@ def api_auth_me(request: Request):
 
 @app.get("/api/admin/overview")
 def api_admin_overview(request: Request):
-    """Admin-only dashboard telemetry: cache entries, users list, and system status."""
+    """Admin-only dashboard telemetry: active cache entries, users list, and system status."""
     admin = _require_admin(request)
+    now = time.time()
     with cache_lock:
-        cache_keys = list(PREDICTION_CACHE.keys())
+        cache_keys = [k for k, (ts, _) in PREDICTION_CACHE.items() if now - ts < CACHE_TTL_SECONDS]
     users = list_users()
     return {
         "admin": admin["username"],

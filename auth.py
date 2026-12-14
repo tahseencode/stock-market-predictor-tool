@@ -47,10 +47,26 @@ def _verify_password(password: str, stored_hash: str) -> bool:
 
 
 def init_auth_db() -> None:
-    """Initializes the users and sessions tables and seeds default admin/demo user if missing."""
+    """Initializes the users, sessions, and persistent secret tables and seeds default accounts."""
+    global _SESSION_SECRET
     with _db_lock:
         conn = _get_conn()
         try:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS meta (
+                    k TEXT PRIMARY KEY,
+                    v TEXT NOT NULL
+                )
+                """
+            )
+            if not os.environ.get("MP_SESSION_SECRET"):
+                row_sec = conn.execute("SELECT v FROM meta WHERE k = 'session_secret'").fetchone()
+                if row_sec is not None:
+                    _SESSION_SECRET = row_sec["v"]
+                else:
+                    conn.execute("INSERT INTO meta (k, v) VALUES ('session_secret', ?)", (_SESSION_SECRET,))
+
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS users (
