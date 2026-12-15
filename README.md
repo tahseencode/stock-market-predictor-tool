@@ -61,17 +61,18 @@ source venv/bin/activate      # on Windows: venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-### Optional: enable the Gemini analyst
+### Optional: enable Gemini & configure Admin Auth
 
-The AI chat works without any setup using the local quantitative analyst. To use Google Gemini instead, add your API key as an environment variable:
+The analyst chat works without any setup using the local quantitative fallback. To use Google Gemini or customize the admin account in production, set environment variables:
 
 ```bash
-export GEMINI_API_KEY="your-key-here"   # on Windows (PowerShell): $env:GEMINI_API_KEY="your-key-here"
+export GEMINI_API_KEY="your-key-here"
+export ADMIN_USERNAME="admin"
+export ADMIN_PASSWORD="your-strong-password"
+export MP_SESSION_SECRET="your-random-hex-secret"
 ```
 
-<!-- Confirm the exact variable name used in ai.py / app.py and update the line above if it differs. -->
-
-Never commit your key to the repo.
+Never commit keys or secrets to the repo.
 
 ---
 
@@ -117,9 +118,13 @@ The dashboard talks to these FastAPI endpoints, which you can also call directly
 
 | Endpoint | Purpose |
 | --- | --- |
-| `/api/predict` | Forecasts, indicators and fundamentals for a ticker |
-| `/api/chat` | Ask the AI analyst a question |
+| `/api/predict` | Forecasts, walk-forward baselines, indicators, and fundamentals for an equity ticker |
+| `/api/crypto/{symbol}` | Multi-day crypto forecast (`1–30` days), empirical bounds, and chart history |
+| `/api/chat` | Ask the AI analyst a question (server-side context lookup, rate-limited) |
 | `/api/search` | Ticker and company-name autocomplete |
+| `/api/auth/login` & `/api/auth/register` | Normal user & Admin login/registration (`HttpOnly` session cookie) |
+| `/api/admin/overview` & `/api/admin/cache/clear` | Admin-only telemetry, user management, and cache flush |
+| `/api/health`, `/robots.txt`, `/sitemap.xml` | Deployment healthcheck and SEO crawler endpoints |
 
 FastAPI also serves interactive docs at `http://localhost:8000/docs` while the server is running.
 
@@ -129,21 +134,23 @@ FastAPI also serves interactive docs at `http://localhost:8000/docs` while the s
 
 ```text
 stock-market-predictor-tool/
-├── app.py              # FastAPI server, in-memory caching and REST API
-├── ai.py               # Prediction engine: feature engineering, ensemble ML, fundamentals, CLI
+├── app.py              # FastAPI server, 1h TTL cache with stampede locks, auth, SEO & REST API
+├── ai.py               # Equity prediction engine: 28 stationary features, 4-model TimeSeriesSplit ensemble, CLI
+├── crypto.py           # Crypto prediction engine: multi-day forecasts & 131+ coin aliases
+├── auth.py             # SQLite user store, PBKDF2-SHA256 hashing & HMAC session cookies
 ├── requirements.txt    # Python dependencies
-├── README.md           # You are here
+├── README.md           # Documentation
 └── static/
-    ├── index.html      # Single-page dashboard (Tailwind + Chart.js)
-    ├── style.css       # Dark-mode trading UI theme
-    └── app.js          # Charts, autocomplete, fundamentals and chat drawer
+    ├── index.html      # Unified Equities & Crypto dashboard with SEO metadata & Auth/Admin modals
+    ├── style.css       # Self-contained Pure White & Cyber Amethyst (Light/Dark) theme
+    └── app.js          # Multi-timeframe & model-vs-actual charts, localStorage watchlists, auth & chat
 ```
 
 ---
 
 ## 🧰 Built with
 
-Python · FastAPI · scikit-learn · pandas · yfinance · Chart.js · Tailwind CSS · Google Gemini
+Python · FastAPI · scikit-learn · pandas · yfinance · Chart.js · SQLite · Google Gemini
 
 ---
 
@@ -155,4 +162,4 @@ Issues and pull requests are welcome. If you're planning something big, like a n
 
 ## 🛡️ Disclaimer
 
-QuantPulse AI is for educational and research purposes only. It is not financial, investment or trading advice. Markets carry real risk, so do your own research and only risk what you can afford to lose.
+MarketPulse Terminal is for educational and research purposes only. It is not financial, investment, or trading advice. Markets carry real risk, so do your own research and only risk what you can afford to lose.

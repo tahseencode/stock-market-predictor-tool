@@ -1174,9 +1174,9 @@ Market / Curr: {res['currency_code']} ({cs})
 
 ℹ️ MATHEMATICAL & MARKET REALITY:
 No algorithm can guarantee 100% price accuracy due to market stochasticity,
-sudden macro events, and news flow. This tool uses statistical ensemble ML
-(Random Forest + Gradient Boosting) to compute high-probability expected returns,
-risk bands, and directional edges.
+sudden macro events, and news flow. This tool uses a 4-model walk-forward ensemble
+(RandomForest, ExtraTrees, Huber GradientBoosting, Ridge) to compute expected returns,
+empirical [2.5%, 97.5%] intervals, and directional baselines.
 {'='*70}
 """
     return report

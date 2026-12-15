@@ -51,9 +51,9 @@ from auth import (
 )
 
 app = FastAPI(
-    title="QuantPulse Stock Predictor API",
-    description="Quantitative AI Stock Prediction for US and Indian Markets",
-    version="2.1.0"
+    title="MarketPulse Terminal API",
+    description="Quantitative Equities (US & India) and Crypto Prediction API",
+    version="3.0.0"
 )
 
 # In-Memory Cache for fast responses (1-hour TTL for daily-bar predictions) + per-key locks to prevent stampedes
@@ -340,6 +340,12 @@ def favicon():
         "</svg>"
     )
     return Response(content=svg, media_type="image/svg+xml")
+
+
+@app.get("/api/health")
+def health_check():
+    """Lightweight healthcheck endpoint for deployment probes."""
+    return {"status": "ok"}
 
 
 @app.get("/api/status")
@@ -693,8 +699,8 @@ def api_chat(req: ChatRequest, request: Request):
 def main():
     port = int(os.environ.get("PORT", 8000))
     print(f"\n==================================================================")
-    print(f"🚀 QuantPulse AI Stock Predictor Web Server Starting on port {port}")
-    print(f"👉 Open in your browser: http://localhost:{port}")
+    print(f"MarketPulse Terminal Server Starting on port {port}")
+    print(f"Open in your browser: http://localhost:{port}")
     print(f"==================================================================\n")
     uvicorn.run("app:app", host="0.0.0.0", port=port, reload=False)
 
