@@ -110,6 +110,17 @@ python ai.py --ticker "S&P 500"
 python ai.py
 ```
 
+### 4. Deploy to Vercel
+
+The repository includes [`vercel.json`](vercel.json) and [`api/index.py`](api/index.py) for zero-config Vercel Serverless deployment:
+
+1. Push to GitHub and import the repository in **Vercel** (Framework Preset: **Other**).
+2. *(Optional)* Set environment variables in Vercel Project Settings:
+   - `GEMINI_API_KEY` — enable Gemini-powered analyst chat
+   - `ADMIN_USERNAME` & `ADMIN_PASSWORD` — customize the admin login
+   - `MP_SESSION_SECRET` — persistent HMAC signing key across serverless cold starts
+3. Deploy — all routes (`/`, `/static/*`, `/api/*`, `/robots.txt`, `/sitemap.xml`) are served automatically.
+
 ---
 
 ## 🔌 API

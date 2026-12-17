@@ -83,7 +83,11 @@ app.add_middleware(
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
-STATIC_DIR.mkdir(exist_ok=True)
+if not STATIC_DIR.exists():
+    try:
+        STATIC_DIR.mkdir(exist_ok=True)
+    except OSError:
+        pass
 
 # Mount static files
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")

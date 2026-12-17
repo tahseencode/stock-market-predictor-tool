@@ -42,6 +42,13 @@ from sklearn.preprocessing import StandardScaler
 
 warnings.filterwarnings("ignore")
 
+# Use writable /tmp cache for yfinance on serverless platforms like Vercel
+if os.environ.get("VERCEL"):
+    try:
+        yf.set_tz_cache_location("/tmp/py-yfinance")
+    except Exception:
+        pass
+
 # ---------------------------------------------------------
 # Known Market Aliases (Indian & US Equities / Indices)
 # ---------------------------------------------------------
@@ -669,6 +676,7 @@ FEATURE_COLS = [
 
 def _build_ensemble_models():
     """Creates a diverse 4-model ensemble combining tree ensembles, Huber boosting, and Ridge regression."""
+    tree_jobs = 1 if os.environ.get("VERCEL") else -1
     return {
         "rf": RandomForestRegressor(
             n_estimators=120,
@@ -676,7 +684,7 @@ def _build_ensemble_models():
             min_samples_leaf=5,
             max_features=0.7,
             random_state=42,
-            n_jobs=-1,
+            n_jobs=tree_jobs,
         ),
         "et": ExtraTreesRegressor(
             n_estimators=120,
@@ -684,7 +692,7 @@ def _build_ensemble_models():
             min_samples_leaf=5,
             max_features=0.7,
             random_state=42,
-            n_jobs=-1,
+            n_jobs=tree_jobs,
         ),
         "gbr": GradientBoostingRegressor(
             n_estimators=80,

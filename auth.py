@@ -3,19 +3,33 @@ Authentication & Role-Based Access Control (Admin + Normal User) for MarketPulse
 Uses SQLite + PBKDF2-SHA256 password hashing + HMAC-signed HttpOnly session tokens.
 """
 
+import base64
 import hashlib
 import hmac
+import json
 import os
 import re
 import secrets
 import sqlite3
+import tempfile
 import time
 from pathlib import Path
 from threading import Lock
 from typing import Any, Dict, List, Optional
 
 BASE_DIR = Path(__file__).resolve().parent
-DB_PATH = BASE_DIR / "users.db"
+
+
+def _resolve_db_path() -> Path:
+    env_path = os.environ.get("AUTH_DB_PATH")
+    if env_path:
+        return Path(env_path)
+    if os.environ.get("VERCEL") or not os.access(str(BASE_DIR), os.W_OK):
+        return Path(tempfile.gettempdir()) / "marketpulse_users.db"
+    return BASE_DIR / "users.db"
+
+
+DB_PATH = _resolve_db_path()
 
 SESSION_COOKIE_NAME = "mp_session"
 SESSION_TTL_SECONDS = 86400 * 7  # 7 days
@@ -165,11 +179,12 @@ def authenticate_user(username: str, password: str, expected_role: Optional[str]
 
 
 def create_session(username: str, role: str) -> str:
-    """Creates a signed session token persisted in SQLite."""
-    raw = secrets.token_urlsafe(32)
-    sig = hmac.new(_SESSION_SECRET.encode("utf-8"), raw.encode("utf-8"), hashlib.sha256).hexdigest()[:16]
-    token = f"{raw}.{sig}"
-    expires_at = time.time() + SESSION_TTL_SECONDS
+    """Creates a stateless HMAC-signed session token (also persisted in SQLite for revocation)."""
+    expires_at = int(time.time() + SESSION_TTL_SECONDS)
+    payload_obj = {"u": username, "r": role, "exp": expires_at, "jti": secrets.token_hex(8)}
+    payload_b64 = base64.urlsafe_b64encode(json.dumps(payload_obj, separators=(",", ":")).encode("utf-8")).decode("ascii").rstrip("=")
+    sig = hmac.new(_SESSION_SECRET.encode("utf-8"), payload_b64.encode("utf-8"), hashlib.sha256).hexdigest()[:24]
+    token = f"{payload_b64}.{sig}"
     with _db_lock:
         conn = _get_conn()
         try:
@@ -185,29 +200,31 @@ def create_session(username: str, role: str) -> str:
 
 
 def get_session_user(token: Optional[str]) -> Optional[Dict[str, Any]]:
-    """Validates a session token and returns active user info or None."""
+    """Validates an HMAC-signed session token and checks active user status."""
     if not token or "." not in token:
         return None
-    raw, sig = token.rsplit(".", 1)
-    expected_sig = hmac.new(_SESSION_SECRET.encode("utf-8"), raw.encode("utf-8"), hashlib.sha256).hexdigest()[:16]
+    payload_b64, sig = token.rsplit(".", 1)
+    expected_sig = hmac.new(_SESSION_SECRET.encode("utf-8"), payload_b64.encode("utf-8"), hashlib.sha256).hexdigest()[:24]
     if not hmac.compare_digest(sig, expected_sig):
+        return None
+
+    try:
+        padded = payload_b64 + "=" * (-len(payload_b64) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+        if payload.get("exp", 0) < time.time():
+            return None
+        username = payload["u"]
+        role = payload["r"]
+    except Exception:
         return None
 
     with _db_lock:
         conn = _get_conn()
         try:
-            row = conn.execute(
-                """
-                SELECT s.username, s.role, s.expires_at, u.is_active
-                FROM sessions s
-                JOIN users u ON u.username = s.username
-                WHERE s.token = ?
-                """,
-                (token,),
-            ).fetchone()
-            if row is None or not row["is_active"] or row["expires_at"] < time.time():
+            u_row = conn.execute("SELECT is_active FROM users WHERE username = ?", (username,)).fetchone()
+            if u_row is not None and not u_row["is_active"]:
                 return None
-            return {"username": row["username"], "role": row["role"]}
+            return {"username": username, "role": role}
         finally:
             conn.close()
 
