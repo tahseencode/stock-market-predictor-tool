@@ -284,6 +284,7 @@ def api_admin_toggle_user(username: str, request: Request):
     return {"success": True, "user": updated}
 
 @app.get("/")
+@app.get("/api/index", include_in_schema=False)
 def serve_index():
     """Serves the main single-page application dashboard."""
     index_file = STATIC_DIR / "index.html"
