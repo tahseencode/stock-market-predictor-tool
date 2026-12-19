@@ -404,6 +404,41 @@
                 </div>
               </div>
 
+              <!-- Chart Drawing & Indicator Toolbar -->
+              <div class="chart-toolbar" data-chart-scope="equity">
+                <div class="chart-tool-group">
+                  <span class="tool-group-label">Draw:</span>
+                  <button type="button" class="tool-btn draw-tool-btn active" data-scope="equity" data-tool="pointer" title="Inspect / Crosshair">
+                    <i class="fa-solid fa-arrow-pointer"></i><span>Cursor</span>
+                  </button>
+                  <button type="button" class="tool-btn draw-tool-btn" data-scope="equity" data-tool="hline" title="Click chart to place Horizontal Price Line">
+                    <i class="fa-solid fa-minus"></i><span>H-Line</span>
+                  </button>
+                  <button type="button" class="tool-btn draw-tool-btn" data-scope="equity" data-tool="trend" title="Click 2 points to draw Trend Line">
+                    <i class="fa-solid fa-slash"></i><span>Trend Line</span>
+                  </button>
+                  <button type="button" class="tool-btn draw-tool-btn" data-scope="equity" data-tool="fib" title="Click 2 points for Fibonacci Retracement">
+                    <i class="fa-solid fa-bars-staggered"></i><span>Fib</span>
+                  </button>
+                  <button type="button" class="tool-btn draw-action-btn" data-scope="equity" data-action="undo" title="Undo last drawing">
+                    <i class="fa-solid fa-rotate-left"></i>
+                  </button>
+                  <button type="button" class="tool-btn draw-action-btn" data-scope="equity" data-action="clear" title="Clear all drawings">
+                    <i class="fa-solid fa-trash"></i>
+                  </button>
+                </div>
+
+                <div class="chart-tool-group">
+                  <span class="tool-group-label">Indicators:</span>
+                  <button type="button" class="tool-btn ind-toggle-btn ind-active" data-scope="equity" data-ind="sma20">SMA 20</button>
+                  <button type="button" class="tool-btn ind-toggle-btn ind-active" data-scope="equity" data-ind="sma50">SMA 50</button>
+                  <button type="button" class="tool-btn ind-toggle-btn" data-scope="equity" data-ind="ema12">EMA 12</button>
+                  <button type="button" class="tool-btn ind-toggle-btn" data-scope="equity" data-ind="bb">Bollinger (20,2)</button>
+                  <button type="button" class="tool-btn ind-toggle-btn" data-scope="equity" data-ind="pivots">S1 / R1 Pivots</button>
+                </div>
+              </div>
+              <div id="equityToolHint" class="tool-status-hint">Hover chart to inspect prices, or select H-Line, Trend Line, or Fib to draw.</div>
+
               <!-- Canvas -->
               <div class="chart-container">
                 <canvas id="priceChart"></canvas>
@@ -872,6 +907,40 @@
               </div>
             </div>
           </div>
+
+          <!-- Crypto Drawing & Indicator Toolbar -->
+          <div class="chart-toolbar" data-chart-scope="crypto">
+            <div class="chart-tool-group">
+              <span class="tool-group-label">Draw:</span>
+              <button type="button" class="tool-btn draw-tool-btn active" data-scope="crypto" data-tool="pointer" title="Inspect / Crosshair">
+                <i class="fa-solid fa-arrow-pointer"></i><span>Cursor</span>
+              </button>
+              <button type="button" class="tool-btn draw-tool-btn" data-scope="crypto" data-tool="hline" title="Click chart to place Horizontal Price Line">
+                <i class="fa-solid fa-minus"></i><span>H-Line</span>
+              </button>
+              <button type="button" class="tool-btn draw-tool-btn" data-scope="crypto" data-tool="trend" title="Click 2 points to draw Trend Line">
+                <i class="fa-solid fa-slash"></i><span>Trend Line</span>
+              </button>
+              <button type="button" class="tool-btn draw-tool-btn" data-scope="crypto" data-tool="fib" title="Click 2 points for Fibonacci Retracement">
+                <i class="fa-solid fa-bars-staggered"></i><span>Fib</span>
+              </button>
+              <button type="button" class="tool-btn draw-action-btn" data-scope="crypto" data-action="undo" title="Undo last drawing">
+                <i class="fa-solid fa-rotate-left"></i>
+              </button>
+              <button type="button" class="tool-btn draw-action-btn" data-scope="crypto" data-action="clear" title="Clear all drawings">
+                <i class="fa-solid fa-trash"></i>
+              </button>
+            </div>
+
+            <div class="chart-tool-group">
+              <span class="tool-group-label">Indicators:</span>
+              <button type="button" class="tool-btn ind-toggle-btn ind-active" data-scope="crypto" data-ind="sma20">SMA 20</button>
+              <button type="button" class="tool-btn ind-toggle-btn ind-active" data-scope="crypto" data-ind="sma50">SMA 50</button>
+              <button type="button" class="tool-btn ind-toggle-btn" data-scope="crypto" data-ind="ema12">EMA 12</button>
+              <button type="button" class="tool-btn ind-toggle-btn" data-scope="crypto" data-ind="bb">Bollinger (20,2)</button>
+            </div>
+          </div>
+          <div id="cryptoToolHint" class="tool-status-hint">Hover chart to inspect prices, or select H-Line, Trend Line, or Fib to draw.</div>
 
           <div class="chart-container">
             <canvas id="cryptoChart"></canvas>

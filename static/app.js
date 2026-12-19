@@ -115,6 +115,7 @@ document.addEventListener("DOMContentLoaded", () => {
   setupEventListeners();
   setupCryptoListeners();
   setupWatchlistStorage();
+  setupChartTools();
   setupTabNavigation();
   setupKeyboardShortcuts();
 
@@ -620,6 +621,9 @@ function renderChart(dates, histPrices, sma20, sma50, targetData, volume, curren
   }
 
   const c = getChartColors();
+  const ind = chartToolsState.equity.indicators;
+  const ema12 = ind.ema12 ? computeEMA(histPrices, 12) : [];
+  const bb = ind.bb ? computeBollinger(histPrices, 20, 2) : null;
 
   // Volume Bar Colors: Green for up sessions, Magenta for down sessions
   const volumeColors = [];
@@ -632,74 +636,95 @@ function renderChart(dates, histPrices, sma20, sma50, targetData, volume, curren
   }
   volumeColors.push("rgba(124, 58, 237, 0.35)");
 
-  priceChartInstance = new Chart(ctx, {
-    data: {
-      labels: dates,
-      datasets: [
-        {
-          type: "line",
-          label: "Close Price",
-          data: histPrices,
-          borderColor: c.actual,
-          backgroundColor: "rgba(21, 128, 61, 0.06)",
-          borderWidth: 2,
-          fill: true,
-          tension: 0.1,
-          pointRadius: 0,
-          pointHoverRadius: 5,
-          pointHoverBackgroundColor: c.actual,
-          pointHoverBorderColor: "#ffffff",
-          yAxisID: "y",
-        },
-        {
-          type: "line",
-          label: "SMA 20",
-          data: sma20,
-          borderColor: c.tickX,
-          borderWidth: 1.4,
-          borderDash: [4, 4],
-          fill: false,
-          pointRadius: 0,
-          tension: 0.1,
-          yAxisID: "y",
-        },
-        {
-          type: "line",
-          label: "SMA 50",
-          data: sma50,
-          borderColor: "#2563eb",
-          borderWidth: 1.5,
-          borderDash: [6, 4],
-          fill: false,
-          pointRadius: 0,
-          tension: 0.1,
-          yAxisID: "y",
-        },
-        {
-          type: "line",
-          label: "Model Target",
-          data: targetData,
-          borderColor: "#0284c7",
-          borderWidth: 2.2,
-          borderDash: [3, 3],
-          fill: false,
-          pointRadius: (ctx) => (ctx.dataIndex === dates.length - 1 ? 7 : 0),
-          pointBackgroundColor: "#059669",
-          pointBorderColor: "#ffffff",
-          pointBorderWidth: 2.5,
-          yAxisID: "y",
-        },
-        {
-          type: "bar",
-          label: "Volume",
-          data: volume,
-          backgroundColor: volumeColors,
-          borderWidth: 0,
-          yAxisID: "yVolume",
-          barPercentage: 0.6,
-        }
-      ]
+  const datasets = [
+    {
+      type: "line",
+      label: "Close Price",
+      data: histPrices,
+      borderColor: c.actual,
+      backgroundColor: "rgba(21, 128, 61, 0.06)",
+      borderWidth: 2,
+      fill: true,
+      tension: 0.1,
+      pointRadius: 0,
+      pointHoverRadius: 5,
+      pointHoverBackgroundColor: c.actual,
+      pointHoverBorderColor: "#ffffff",
+      yAxisID: "y",
     },
+    {
+      type: "line",
+      label: "Model Target",
+      data: targetData,
+      borderColor: "#0284c7",
+      borderWidth: 2.2,
+      borderDash: [3, 3],
+      fill: false,
+      pointRadius: (ctx) => (ctx.dataIndex === dates.length - 1 ? 7 : 0),
+      pointBackgroundColor: "#059669",
+      pointBorderColor: "#ffffff",
+      pointBorderWidth: 2.5,
+      yAxisID: "y",
+    },
+    {
+      type: "bar",
+      label: "Volume",
+      data: volume,
+      backgroundColor: volumeColors,
+      borderWidth: 0,
+      yAxisID: "yVolume",
+      barPercentage: 0.6,
+    }
+  ];
+
+  if (ind.sma20) {
+    datasets.push({
+      type: "line", label: "SMA 20", data: sma20, borderColor: c.tickX,
+      borderWidth: 1.4, borderDash: [4, 4], fill: false, pointRadius: 0, tension: 0.1, yAxisID: "y",
+    });
+  }
+  if (ind.sma50) {
+    datasets.push({
+      type: "line", label: "SMA 50", data: sma50, borderColor: "#2563eb",
+      borderWidth: 1.5, borderDash: [6, 4], fill: false, pointRadius: 0, tension: 0.1, yAxisID: "y",
+    });
+  }
+  if (ind.ema12) {
+    datasets.push({
+      type: "line", label: "EMA 12", data: ema12, borderColor: "#d97706",
+      borderWidth: 1.4, fill: false, pointRadius: 0, tension: 0.1, yAxisID: "y",
+    });
+  }
+  if (ind.bb && bb) {
+    datasets.push(
+      {
+        type: "line", label: "BB Upper (20,2)", data: bb.upper, borderColor: "rgba(3, 105, 161, 0.55)",
+        backgroundColor: "rgba(3, 105, 161, 0.05)", borderWidth: 1, borderDash: [2, 2], fill: "+1", pointRadius: 0, tension: 0.1, yAxisID: "y",
+      },
+      {
+        type: "line", label: "BB Lower (20,2)", data: bb.lower, borderColor: "rgba(3, 105, 161, 0.55)",
+        borderWidth: 1, borderDash: [2, 2], fill: false, pointRadius: 0, tension: 0.1, yAxisID: "y",
+      }
+    );
+  }
+  if (ind.pivots && activeStockData) {
+    const r1Arr = new Array(dates.length).fill(activeStockData.resistance_r1);
+    const s1Arr = new Array(dates.length).fill(activeStockData.support_s1);
+    datasets.push(
+      {
+        type: "line", label: "Resistance R1", data: r1Arr, borderColor: "rgba(185, 28, 28, 0.55)",
+        borderWidth: 1.2, borderDash: [4, 4], fill: false, pointRadius: 0, yAxisID: "y",
+      },
+      {
+        type: "line", label: "Support S1", data: s1Arr, borderColor: "rgba(21, 128, 61, 0.55)",
+        borderWidth: 1.2, borderDash: [4, 4], fill: false, pointRadius: 0, yAxisID: "y",
+      }
+    );
+  }
+
+  priceChartInstance = new Chart(ctx, {
+    data: { labels: dates, datasets },
+    plugins: [createDrawingsPlugin("equity", () => (activeStockData ? activeStockData.ticker : "EQUITY"), (v) => `${currencySym}${formatNumber(v)}`)],
     options: {
       responsive: true,
       maintainAspectRatio: false,
@@ -1107,100 +1132,75 @@ function renderCryptoChart(d) {
   const upperBand = [...pad(H - 1), lastClose, ...d.forecast.map((p) => p.high)];
   const lowerBand = [...pad(H - 1), lastClose, ...d.forecast.map((p) => p.low)];
 
+  const ind = chartToolsState.crypto.indicators;
+  const ema12 = ind.ema12 ? computeEMA(histClose, 12) : [];
+  const bb = ind.bb ? computeBollinger(histClose, 20, 2) : null;
+
   const volColors = d.history.map((p, i) =>
     i === 0 || p.close >= d.history[i - 1].close ? "rgba(16, 185, 129, 0.25)" : "rgba(244, 63, 94, 0.25)"
   ).concat(pad(F).map(() => "rgba(124, 58, 237, 0.2)"));
 
-  cryptoChartInstance = new Chart(ctx, {
-    data: {
-      labels,
-      datasets: [
-        {
-          type: "line",
-          label: "Close Price",
-          data: histClose,
-          borderColor: c.actual,
-          backgroundColor: "rgba(21, 128, 61, 0.06)",
-          borderWidth: 2,
-          fill: true,
-          tension: 0.15,
-          pointRadius: 0,
-          pointHoverRadius: 5,
-          yAxisID: "y",
-        },
-        {
-          type: "line",
-          label: "SMA 20",
-          data: sma20,
-          borderColor: c.tickX,
-          borderWidth: 1.4,
-          borderDash: [4, 4],
-          fill: false,
-          pointRadius: 0,
-          tension: 0.15,
-          yAxisID: "y",
-        },
-        {
-          type: "line",
-          label: "SMA 50",
-          data: sma50,
-          borderColor: "#2563eb",
-          borderWidth: 1.4,
-          borderDash: [6, 4],
-          fill: false,
-          pointRadius: 0,
-          tension: 0.15,
-          yAxisID: "y",
-        },
-        {
-          type: "line",
-          label: "95% Upper Bound",
-          data: upperBand,
-          borderColor: "rgba(124, 58, 237, 0.35)",
-          backgroundColor: "rgba(124, 58, 237, 0.08)",
-          borderWidth: 1,
-          fill: "+1",
-          pointRadius: 0,
-          tension: 0.2,
-          yAxisID: "y",
-        },
-        {
-          type: "line",
-          label: "95% Lower Bound",
-          data: lowerBand,
-          borderColor: "rgba(124, 58, 237, 0.35)",
-          borderWidth: 1,
-          fill: false,
-          pointRadius: 0,
-          tension: 0.2,
-          yAxisID: "y",
-        },
-        {
-          type: "line",
-          label: "Forecast Target",
-          data: fcLine,
-          borderColor: "#7c3aed",
-          borderWidth: 2.5,
-          borderDash: [5, 4],
-          fill: false,
-          pointRadius: (c) => (c.dataIndex >= H ? 4 : 0),
-          pointBackgroundColor: "#059669",
-          pointBorderColor: "#ffffff",
-          pointBorderWidth: 1.5,
-          tension: 0.2,
-          yAxisID: "y",
-        },
-        {
-          type: "bar",
-          label: "Volume",
-          data: volume,
-          backgroundColor: volColors,
-          borderWidth: 0,
-          yAxisID: "yVolume",
-          barPercentage: 0.6,
-        },
-      ],
+  const datasets = [
+    {
+      type: "line", label: "Close Price", data: histClose, borderColor: c.actual,
+      backgroundColor: "rgba(21, 128, 61, 0.06)", borderWidth: 2, fill: true,
+      tension: 0.15, pointRadius: 0, pointHoverRadius: 5, yAxisID: "y",
     },
+    {
+      type: "line", label: "95% Upper Bound", data: upperBand, borderColor: "rgba(124, 58, 237, 0.35)",
+      backgroundColor: "rgba(124, 58, 237, 0.08)", borderWidth: 1, fill: "+1",
+      pointRadius: 0, tension: 0.2, yAxisID: "y",
+    },
+    {
+      type: "line", label: "95% Lower Bound", data: lowerBand, borderColor: "rgba(124, 58, 237, 0.35)",
+      borderWidth: 1, fill: false, pointRadius: 0, tension: 0.2, yAxisID: "y",
+    },
+    {
+      type: "line", label: "Forecast Target", data: fcLine, borderColor: "#7c3aed",
+      borderWidth: 2.5, borderDash: [5, 4], fill: false,
+      pointRadius: (ctx) => (ctx.dataIndex >= H ? 4 : 0), pointBackgroundColor: "#059669",
+      pointBorderColor: "#ffffff", pointBorderWidth: 1.5, tension: 0.2, yAxisID: "y",
+    },
+    {
+      type: "bar", label: "Volume", data: volume, backgroundColor: volColors,
+      borderWidth: 0, yAxisID: "yVolume", barPercentage: 0.6,
+    },
+  ];
+
+  if (ind.sma20) {
+    datasets.push({
+      type: "line", label: "SMA 20", data: sma20, borderColor: c.tickX,
+      borderWidth: 1.4, borderDash: [4, 4], fill: false, pointRadius: 0, tension: 0.15, yAxisID: "y",
+    });
+  }
+  if (ind.sma50) {
+    datasets.push({
+      type: "line", label: "SMA 50", data: sma50, borderColor: "#2563eb",
+      borderWidth: 1.4, borderDash: [6, 4], fill: false, pointRadius: 0, tension: 0.15, yAxisID: "y",
+    });
+  }
+  if (ind.ema12) {
+    datasets.push({
+      type: "line", label: "EMA 12", data: ema12, borderColor: "#d97706",
+      borderWidth: 1.4, fill: false, pointRadius: 0, tension: 0.15, yAxisID: "y",
+    });
+  }
+  if (ind.bb && bb) {
+    datasets.push(
+      {
+        type: "line", label: "BB Upper (20,2)", data: bb.upper, borderColor: "rgba(3, 105, 161, 0.55)",
+        backgroundColor: "rgba(3, 105, 161, 0.05)", borderWidth: 1, borderDash: [2, 2], fill: "+1", pointRadius: 0, tension: 0.15, yAxisID: "y",
+      },
+      {
+        type: "line", label: "BB Lower (20,2)", data: bb.lower, borderColor: "rgba(3, 105, 161, 0.55)",
+        borderWidth: 1, borderDash: [2, 2], fill: false, pointRadius: 0, tension: 0.15, yAxisID: "y",
+      }
+    );
+  }
+
+  cryptoChartInstance = new Chart(ctx, {
+    data: { labels, datasets },
+    plugins: [createDrawingsPlugin("crypto", () => (activeCryptoData ? activeCryptoData.symbol : "CRYPTO"), (v) => formatCryptoPrice(v))],
     options: {
       responsive: true,
       maintainAspectRatio: false,
@@ -1742,4 +1742,326 @@ async function loadAdminOverview() {
 
     if (adminModal) adminModal.classList.add("open");
   } catch (e) {}
+}
+
+/* ==========================================================================
+   Chart Drawing Tools (H-Line, Trend Line, Fib) & Indicator Overlays
+   ========================================================================== */
+
+const chartToolsState = {
+  equity: {
+    activeTool: "pointer",
+    pendingPoint: null,
+    hoverPoint: null,
+    indicators: { sma20: true, sma50: true, ema12: false, bb: false, pivots: false },
+  },
+  crypto: {
+    activeTool: "pointer",
+    pendingPoint: null,
+    hoverPoint: null,
+    indicators: { sma20: true, sma50: true, ema12: false, bb: false },
+  },
+};
+
+function computeEMA(prices, period) {
+  const res = new Array(prices.length).fill(null);
+  const k = 2 / (period + 1);
+  let ema = null;
+  for (let i = 0; i < prices.length; i++) {
+    const p = prices[i];
+    if (p === null || p === undefined || isNaN(p)) continue;
+    ema = ema === null ? p : p * k + ema * (1 - k);
+    res[i] = ema;
+  }
+  return res;
+}
+
+function computeBollinger(prices, period = 20, mult = 2) {
+  const upper = new Array(prices.length).fill(null);
+  const lower = new Array(prices.length).fill(null);
+  for (let i = period - 1; i < prices.length; i++) {
+    const slice = prices.slice(i - period + 1, i + 1).filter((v) => v !== null && !isNaN(v));
+    if (slice.length < period) continue;
+    const mean = slice.reduce((a, b) => a + b, 0) / slice.length;
+    const variance = slice.reduce((a, b) => a + Math.pow(b - mean, 2), 0) / slice.length;
+    const std = Math.sqrt(variance);
+    upper[i] = mean + mult * std;
+    lower[i] = mean - mult * std;
+  }
+  return { upper, lower };
+}
+
+function getDrawingsKey(ticker) {
+  return `marketpulse_drawings_${(ticker || "DEFAULT").toUpperCase()}`;
+}
+
+function loadDrawings(ticker) {
+  try {
+    const raw = localStorage.getItem(getDrawingsKey(ticker));
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function saveDrawings(ticker, list) {
+  try {
+    localStorage.setItem(getDrawingsKey(ticker), JSON.stringify(list.slice(-50)));
+  } catch (e) {}
+}
+
+function createDrawingsPlugin(scope, getTickerFn, formatPriceFn) {
+  return {
+    id: `drawings_${scope}`,
+    afterDatasetsDraw(chart) {
+      const { ctx, chartArea, scales } = chart;
+      if (!chartArea || !scales.x || !scales.y) return;
+
+      const ticker = getTickerFn();
+      const drawings = loadDrawings(ticker);
+      const state = chartToolsState[scope];
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(chartArea.left, chartArea.top, chartArea.right - chartArea.left, chartArea.bottom - chartArea.top);
+      ctx.clip();
+
+      const xForDate = (dateStr) => {
+        const idx = chart.data.labels.indexOf(dateStr);
+        if (idx >= 0) return scales.x.getPixelForValue(idx);
+        if (chart.data.labels.length && dateStr < chart.data.labels[0]) return chartArea.left;
+        return chartArea.right;
+      };
+
+      const drawHLine = (price, color = "#d97706") => {
+        const y = scales.y.getPixelForValue(price);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.moveTo(chartArea.left, y);
+        ctx.lineTo(chartArea.right, y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        const label = formatPriceFn(price);
+        ctx.font = "600 10px 'JetBrains Mono', monospace";
+        const tw = ctx.measureText(label).width + 10;
+        const boxY = Math.min(Math.max(y - 9, chartArea.top + 2), chartArea.bottom - 18);
+        ctx.fillStyle = color;
+        ctx.fillRect(chartArea.right - tw - 2, boxY, tw, 17);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(label, chartArea.right - tw + 3, boxY + 12);
+      };
+
+      const drawTrend = (p1, p2, dashed = false) => {
+        const x1 = xForDate(p1.date);
+        const y1 = scales.y.getPixelForValue(p1.price);
+        const x2 = xForDate(p2.date);
+        const y2 = scales.y.getPixelForValue(p2.price);
+
+        ctx.strokeStyle = "#2563eb";
+        ctx.lineWidth = 2;
+        ctx.setLineDash(dashed ? [4, 4] : []);
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        [ [x1, y1], [x2, y2] ].forEach(([ax, ay]) => {
+          ctx.fillStyle = "#2563eb";
+          ctx.beginPath();
+          ctx.arc(ax, ay, 3.5, 0, Math.PI * 2);
+          ctx.fill();
+        });
+      };
+
+      const drawFib = (p1, p2) => {
+        const levels = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1.0];
+        const xStart = Math.min(xForDate(p1.date), xForDate(p2.date));
+        const xEnd = Math.max(xForDate(p1.date), xForDate(p2.date));
+        const span = Math.max(xEnd - xStart, 80);
+
+        levels.forEach((lvl) => {
+          const px = p1.price + (p2.price - p1.price) * lvl;
+          const y = scales.y.getPixelForValue(px);
+          ctx.strokeStyle = lvl === 0.5 || lvl === 0.618 ? "#059669" : "rgba(107, 114, 128, 0.75)";
+          ctx.lineWidth = lvl === 0.5 || lvl === 0.618 ? 1.5 : 1;
+          ctx.setLineDash([3, 3]);
+          ctx.beginPath();
+          ctx.moveTo(xStart, y);
+          ctx.lineTo(Math.min(xStart + span, chartArea.right), y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          ctx.font = "600 10px 'JetBrains Mono', monospace";
+          ctx.fillStyle = lvl === 0.5 || lvl === 0.618 ? "#059669" : "#6b7280";
+          ctx.fillText(`${(lvl * 100).toFixed(1)}% (${formatPriceFn(px)})`, xStart + 4, y - 3);
+        });
+      };
+
+      drawings.forEach((d) => {
+        if (d.type === "hline") drawHLine(d.price);
+        else if (d.type === "trend") drawTrend(d.p1, d.p2, false);
+        else if (d.type === "fib") drawFib(d.p1, d.p2);
+      });
+
+      // Live rubber-band preview when placing 2nd point
+      if (state.pendingPoint && state.hoverPoint) {
+        if (state.activeTool === "trend") drawTrend(state.pendingPoint, state.hoverPoint, true);
+        else if (state.activeTool === "fib") drawFib(state.pendingPoint, state.hoverPoint);
+      }
+
+      ctx.restore();
+    },
+  };
+}
+
+function setupChartTools() {
+  const setHint = (scope, msg) => {
+    const el = document.getElementById(scope === "equity" ? "equityToolHint" : "cryptoToolHint");
+    if (el) el.textContent = msg;
+  };
+
+  const getChartObj = (scope) => (scope === "equity" ? priceChartInstance : cryptoChartInstance);
+  const getTicker = (scope) => (scope === "equity"
+    ? (activeStockData ? activeStockData.ticker : "EQUITY")
+    : (activeCryptoData ? activeCryptoData.symbol : "CRYPTO"));
+
+  const redrawScope = (scope, rebuildDatasets = false) => {
+    if (rebuildDatasets) {
+      if (scope === "equity" && fullChartData && activeStockData) {
+        renderFilteredChart(fullChartData, activeStockData.currency_sym || "$", currentTimeframe);
+      } else if (scope === "crypto" && activeCryptoData) {
+        renderCryptoChart(activeCryptoData);
+      }
+      return;
+    }
+    const ch = getChartObj(scope);
+    if (ch) ch.update("none");
+  };
+
+  // Drawing tool buttons
+  document.querySelectorAll(".draw-tool-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const scope = btn.getAttribute("data-scope");
+      const tool = btn.getAttribute("data-tool");
+      const st = chartToolsState[scope];
+      st.activeTool = tool;
+      st.pendingPoint = null;
+      st.hoverPoint = null;
+
+      document.querySelectorAll(`.draw-tool-btn[data-scope="${scope}"]`).forEach((b) => {
+        b.classList.toggle("active", b === btn);
+      });
+
+      const canvas = document.getElementById(scope === "equity" ? "priceChart" : "cryptoChart");
+      if (canvas) canvas.classList.toggle("tool-crosshair", tool !== "pointer");
+
+      const hints = {
+        pointer: "Hover chart to inspect prices, or select H-Line, Trend Line, or Fib to draw.",
+        hline: "Click anywhere on the chart to place a Horizontal Price Line.",
+        trend: "Click the start point of your Trend Line.",
+        fib: "Click the swing high/low start point for Fibonacci Retracement.",
+      };
+      setHint(scope, hints[tool] || hints.pointer);
+      redrawScope(scope);
+    });
+  });
+
+  // Undo / Clear buttons
+  document.querySelectorAll(".draw-action-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const scope = btn.getAttribute("data-scope");
+      const action = btn.getAttribute("data-action");
+      const ticker = getTicker(scope);
+      const list = loadDrawings(ticker);
+      chartToolsState[scope].pendingPoint = null;
+      if (action === "undo" && list.length) {
+        list.pop();
+        saveDrawings(ticker, list);
+      } else if (action === "clear") {
+        saveDrawings(ticker, []);
+      }
+      redrawScope(scope);
+    });
+  });
+
+  // Indicator overlay toggles
+  document.querySelectorAll(".ind-toggle-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const scope = btn.getAttribute("data-scope");
+      const ind = btn.getAttribute("data-ind");
+      const flags = chartToolsState[scope].indicators;
+      flags[ind] = !flags[ind];
+      btn.classList.toggle("ind-active", flags[ind]);
+      redrawScope(scope, true);
+    });
+  });
+
+  // Canvas pointer events for both Equity and Crypto charts
+  [
+    { scope: "equity", canvasId: "priceChart" },
+    { scope: "crypto", canvasId: "cryptoChart" },
+  ].forEach(({ scope, canvasId }) => {
+    const canvas = document.getElementById(canvasId);
+    if (!canvas) return;
+
+    const getChartPoint = (e) => {
+      const ch = getChartObj(scope);
+      if (!ch || !ch.chartArea) return null;
+      const rect = canvas.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      const { left, right, top, bottom } = ch.chartArea;
+      if (x < left || x > right || y < top || y > bottom) return null;
+      const idx = Math.max(0, Math.min(ch.data.labels.length - 1, Math.round(ch.scales.x.getValueForPixel(x))));
+      const price = ch.scales.y.getValueForPixel(y);
+      return { date: ch.data.labels[idx], price };
+    };
+
+    canvas.addEventListener("mousemove", (e) => {
+      const st = chartToolsState[scope];
+      if (!st.pendingPoint) return;
+      const pt = getChartPoint(e);
+      if (pt) {
+        st.hoverPoint = pt;
+        redrawScope(scope);
+      }
+    });
+
+    canvas.addEventListener("click", (e) => {
+      const st = chartToolsState[scope];
+      if (st.activeTool === "pointer") return;
+      const pt = getChartPoint(e);
+      if (!pt) return;
+
+      const ticker = getTicker(scope);
+      const list = loadDrawings(ticker);
+
+      if (st.activeTool === "hline") {
+        list.push({ type: "hline", price: pt.price });
+        saveDrawings(ticker, list);
+        redrawScope(scope);
+        return;
+      }
+
+      if (st.activeTool === "trend" || st.activeTool === "fib") {
+        if (!st.pendingPoint) {
+          st.pendingPoint = pt;
+          st.hoverPoint = pt;
+          setHint(scope, "Click the second point to finish drawing.");
+        } else {
+          list.push({ type: st.activeTool, p1: st.pendingPoint, p2: pt });
+          saveDrawings(ticker, list);
+          st.pendingPoint = null;
+          st.hoverPoint = null;
+          setHint(scope, "Drawing saved. Click again to draw another or switch to Cursor.");
+          redrawScope(scope);
+        }
+      }
+    });
+  });
 }
