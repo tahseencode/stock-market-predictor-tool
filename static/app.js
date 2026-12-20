@@ -562,6 +562,45 @@ function renderStockData(data) {
   swingLow20d.textContent = `${cs}${formatNumber(data.swing_low_20d)}`;
   swingHigh20d.textContent = `${cs}${formatNumber(data.swing_high_20d)}`;
 
+  // Extended Oscillators: ADX, CCI, Williams %R, ROC 10D, OBV
+  const adxEl = document.getElementById("adxValue");
+  const adxSt = document.getElementById("adxStatus");
+  if (adxEl && data.adx !== undefined) {
+    adxEl.textContent = Number(data.adx).toFixed(1);
+    if (adxSt) {
+      adxSt.textContent = data.adx >= 40 ? "Strong" : data.adx >= 25 ? "Trending" : "Ranging";
+      adxSt.style.color = data.adx >= 25 ? "var(--neon-green)" : "var(--text-muted)";
+    }
+  }
+  const cciEl = document.getElementById("cciValue");
+  const cciSt = document.getElementById("cciStatus");
+  if (cciEl && data.cci !== undefined) {
+    cciEl.textContent = Number(data.cci).toFixed(1);
+    if (cciSt) {
+      cciSt.textContent = data.cci > 100 ? "Bullish" : data.cci < -100 ? "Oversold" : "Neutral";
+      cciSt.style.color = data.cci > 100 ? "var(--neon-green)" : data.cci < -100 ? "var(--magenta)" : "var(--text-muted)";
+    }
+  }
+  const wrEl = document.getElementById("williamsRValue");
+  const wrSt = document.getElementById("williamsRStatus");
+  if (wrEl && data.williams_r !== undefined) {
+    wrEl.textContent = Number(data.williams_r).toFixed(1);
+    if (wrSt) {
+      wrSt.textContent = data.williams_r > -20 ? "Overbought" : data.williams_r < -80 ? "Oversold" : "Neutral";
+      wrSt.style.color = data.williams_r < -80 ? "var(--neon-green)" : data.williams_r > -20 ? "var(--magenta)" : "var(--text-muted)";
+    }
+  }
+  const rocEl = document.getElementById("roc10Value");
+  const obvEl = document.getElementById("obvTrendValue");
+  if (rocEl && data.roc_10 !== undefined) {
+    const r = Number(data.roc_10);
+    rocEl.textContent = `${r >= 0 ? "+" : ""}${r.toFixed(2)}%`;
+    rocEl.style.color = r >= 0 ? "var(--neon-green)" : "var(--magenta)";
+  }
+  if (obvEl && data.obv_trend) {
+    obvEl.textContent = `OBV: ${data.obv_trend}`;
+  }
+
   // Render Multi-Timeframe Chart
   if (fullChartData) {
     renderFilteredChart(fullChartData, cs, currentTimeframe);
@@ -623,7 +662,10 @@ function renderChart(dates, histPrices, sma20, sma50, targetData, volume, curren
   const c = getChartColors();
   const ind = chartToolsState.equity.indicators;
   const ema12 = ind.ema12 ? computeEMA(histPrices, 12) : [];
+  const ema26 = ind.ema26 ? computeEMA(histPrices, 26) : [];
+  const vwap20 = ind.vwap ? computeVWAP(histPrices, volume, 20) : [];
   const bb = ind.bb ? computeBollinger(histPrices, 20, 2) : null;
+  const donchian = ind.donchian ? computeDonchian(histPrices, 20) : null;
 
   // Volume Bar Colors: Green for up sessions, Magenta for down sessions
   const volumeColors = [];
@@ -694,6 +736,30 @@ function renderChart(dates, histPrices, sma20, sma50, targetData, volume, curren
       type: "line", label: "EMA 12", data: ema12, borderColor: "#d97706",
       borderWidth: 1.4, fill: false, pointRadius: 0, tension: 0.1, yAxisID: "y",
     });
+  }
+  if (ind.ema26) {
+    datasets.push({
+      type: "line", label: "EMA 26", data: ema26, borderColor: "#9333ea",
+      borderWidth: 1.4, fill: false, pointRadius: 0, tension: 0.1, yAxisID: "y",
+    });
+  }
+  if (ind.vwap) {
+    datasets.push({
+      type: "line", label: "VWAP (20D)", data: vwap20, borderColor: "#0d9488",
+      borderWidth: 1.5, borderDash: [3, 2], fill: false, pointRadius: 0, tension: 0.1, yAxisID: "y",
+    });
+  }
+  if (ind.donchian && donchian) {
+    datasets.push(
+      {
+        type: "line", label: "Donchian High (20D)", data: donchian.upper, borderColor: "rgba(217, 119, 6, 0.55)",
+        borderWidth: 1.1, borderDash: [4, 3], fill: false, pointRadius: 0, yAxisID: "y",
+      },
+      {
+        type: "line", label: "Donchian Low (20D)", data: donchian.lower, borderColor: "rgba(217, 119, 6, 0.55)",
+        borderWidth: 1.1, borderDash: [4, 3], fill: false, pointRadius: 0, yAxisID: "y",
+      }
+    );
   }
   if (ind.bb && bb) {
     datasets.push(
@@ -1134,7 +1200,10 @@ function renderCryptoChart(d) {
 
   const ind = chartToolsState.crypto.indicators;
   const ema12 = ind.ema12 ? computeEMA(histClose, 12) : [];
+  const ema26 = ind.ema26 ? computeEMA(histClose, 26) : [];
+  const vwap20 = ind.vwap ? computeVWAP(histClose, volume, 20) : [];
   const bb = ind.bb ? computeBollinger(histClose, 20, 2) : null;
+  const donchian = ind.donchian ? computeDonchian(histClose, 20) : null;
 
   const volColors = d.history.map((p, i) =>
     i === 0 || p.close >= d.history[i - 1].close ? "rgba(16, 185, 129, 0.25)" : "rgba(244, 63, 94, 0.25)"
@@ -1184,6 +1253,30 @@ function renderCryptoChart(d) {
       type: "line", label: "EMA 12", data: ema12, borderColor: "#d97706",
       borderWidth: 1.4, fill: false, pointRadius: 0, tension: 0.15, yAxisID: "y",
     });
+  }
+  if (ind.ema26) {
+    datasets.push({
+      type: "line", label: "EMA 26", data: ema26, borderColor: "#9333ea",
+      borderWidth: 1.4, fill: false, pointRadius: 0, tension: 0.15, yAxisID: "y",
+    });
+  }
+  if (ind.vwap) {
+    datasets.push({
+      type: "line", label: "VWAP (20D)", data: vwap20, borderColor: "#0d9488",
+      borderWidth: 1.5, borderDash: [3, 2], fill: false, pointRadius: 0, tension: 0.15, yAxisID: "y",
+    });
+  }
+  if (ind.donchian && donchian) {
+    datasets.push(
+      {
+        type: "line", label: "Donchian High (20D)", data: donchian.upper, borderColor: "rgba(217, 119, 6, 0.55)",
+        borderWidth: 1.1, borderDash: [4, 3], fill: false, pointRadius: 0, yAxisID: "y",
+      },
+      {
+        type: "line", label: "Donchian Low (20D)", data: donchian.lower, borderColor: "rgba(217, 119, 6, 0.55)",
+        borderWidth: 1.1, borderDash: [4, 3], fill: false, pointRadius: 0, yAxisID: "y",
+      }
+    );
   }
   if (ind.bb && bb) {
     datasets.push(
@@ -1753,15 +1846,47 @@ const chartToolsState = {
     activeTool: "pointer",
     pendingPoint: null,
     hoverPoint: null,
-    indicators: { sma20: true, sma50: true, ema12: false, bb: false, pivots: false },
+    indicators: { sma20: true, sma50: true, ema12: false, ema26: false, vwap: false, bb: false, donchian: false, pivots: false },
   },
   crypto: {
     activeTool: "pointer",
     pendingPoint: null,
     hoverPoint: null,
-    indicators: { sma20: true, sma50: true, ema12: false, bb: false },
+    indicators: { sma20: true, sma50: true, ema12: false, ema26: false, vwap: false, bb: false, donchian: false },
   },
 };
+
+function computeVWAP(prices, volumes, period = 20) {
+  const res = new Array(prices.length).fill(null);
+  for (let i = 0; i < prices.length; i++) {
+    if (prices[i] === null || prices[i] === undefined || isNaN(prices[i])) continue;
+    const start = Math.max(0, i - period + 1);
+    let pvSum = 0;
+    let vSum = 0;
+    for (let j = start; j <= i; j++) {
+      const p = prices[j];
+      const v = volumes[j] || 0;
+      if (p !== null && !isNaN(p) && v > 0) {
+        pvSum += p * v;
+        vSum += v;
+      }
+    }
+    res[i] = vSum > 0 ? pvSum / vSum : prices[i];
+  }
+  return res;
+}
+
+function computeDonchian(prices, period = 20) {
+  const upper = new Array(prices.length).fill(null);
+  const lower = new Array(prices.length).fill(null);
+  for (let i = period - 1; i < prices.length; i++) {
+    const slice = prices.slice(i - period + 1, i + 1).filter((v) => v !== null && !isNaN(v));
+    if (slice.length < 5) continue;
+    upper[i] = Math.max(...slice);
+    lower[i] = Math.min(...slice);
+  }
+  return { upper, lower };
+}
 
 function computeEMA(prices, period) {
   const res = new Array(prices.length).fill(null);

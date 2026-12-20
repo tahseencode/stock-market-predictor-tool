@@ -655,6 +655,32 @@ def calculate_technical_indicators(df: pd.DataFrame) -> pd.DataFrame:
     stoch_k = 100.0 * (close - low_14) / ((high_14 - low_14) + 1e-9)
     df['stoch_k'] = stoch_k
     df['stoch_d'] = stoch_k.rolling(3, min_periods=1).mean()
+
+    # 11. Williams %R (14-period)
+    df['williams_r'] = -100.0 * (high_14 - close) / ((high_14 - low_14) + 1e-9)
+
+    # 12. Commodity Channel Index (CCI - 20-period)
+    tp = (high + low + close) / 3.0
+    tp_sma20 = tp.rolling(20, min_periods=5).mean()
+    tp_mad20 = (tp - tp_sma20).abs().rolling(20, min_periods=5).mean()
+    df['cci_20'] = (tp - tp_sma20) / (0.015 * tp_mad20 + 1e-9)
+
+    # 13. Average Directional Index (ADX - 14-period)
+    up_move = high.diff()
+    down_move = -low.diff()
+    plus_dm = np.where((up_move > down_move) & (up_move > 0), up_move, 0.0)
+    minus_dm = np.where((down_move > up_move) & (down_move > 0), down_move, 0.0)
+    atr_14 = atr.replace(0.0, np.nan)
+    plus_di = 100.0 * pd.Series(plus_dm, index=df.index).rolling(14, min_periods=5).mean() / (atr_14 + 1e-9)
+    minus_di = 100.0 * pd.Series(minus_dm, index=df.index).rolling(14, min_periods=5).mean() / (atr_14 + 1e-9)
+    dx = 100.0 * (plus_di - minus_di).abs() / (plus_di + minus_di + 1e-9)
+    df['adx_14'] = dx.rolling(14, min_periods=5).mean()
+
+    # 14. Rate of Change (ROC - 10-day %) & On-Balance Volume (OBV)
+    df['roc_10'] = df['ret_10d'] * 100.0
+    obv_dir = np.sign(close.diff().fillna(0.0))
+    df['obv'] = (obv_dir * volume.fillna(0.0)).cumsum()
+    df['obv_sma20'] = df['obv'].rolling(20, min_periods=5).mean()
     
     # Targets: Next Day Return & 5-Day Forward Return
     df['target_return'] = df['ret_1d'].shift(-1)
@@ -975,9 +1001,16 @@ def predict_stock(ticker: str) -> Optional[Dict[str, Any]]:
         if week_52_low is None and len(df) >= 20:
             week_52_low = float(df['Low'].iloc[-252:].min()) if len(df) >= 252 else float(df['Low'].min())
             
-        # Stochastic Oscillator values
-        latest_stoch_k = float(df['stoch_k'].iloc[-1]) if 'stoch_k' in df else 50.0
-        latest_stoch_d = float(df['stoch_d'].iloc[-1]) if 'stoch_d' in df else 50.0
+        # Stochastic Oscillator & Extended Technicals
+        latest_stoch_k = safe_float(df['stoch_k'].iloc[-1], 50.0) if 'stoch_k' in df else 50.0
+        latest_stoch_d = safe_float(df['stoch_d'].iloc[-1], 50.0) if 'stoch_d' in df else 50.0
+        latest_adx = safe_float(df['adx_14'].iloc[-1], 20.0) if 'adx_14' in df else 20.0
+        latest_cci = safe_float(df['cci_20'].iloc[-1], 0.0) if 'cci_20' in df else 0.0
+        latest_williams_r = safe_float(df['williams_r'].iloc[-1], -50.0) if 'williams_r' in df else -50.0
+        latest_roc_10 = safe_float(df['roc_10'].iloc[-1], 0.0) if 'roc_10' in df else 0.0
+        obv_now = safe_float(df['obv'].iloc[-1], 0.0) if 'obv' in df else 0.0
+        obv_sma = safe_float(df['obv_sma20'].iloc[-1], 0.0) if 'obv_sma20' in df else 0.0
+        obv_trend = "Accumulation" if obv_now >= obv_sma else "Distribution"
 
         # Technical Consensus Breakdown
         bullish_count = 0
@@ -1010,6 +1043,14 @@ def predict_stock(ticker: str) -> Optional[Dict[str, Any]]:
 
         if latest_stoch_k > latest_stoch_d and latest_stoch_k < 80: bullish_count += 1
         elif latest_stoch_k < latest_stoch_d and latest_stoch_k > 20: bearish_count += 1
+        else: neutral_count += 1
+
+        if latest_cci > 100: bullish_count += 1
+        elif latest_cci < -100: bearish_count += 1
+        else: neutral_count += 1
+
+        if latest_williams_r < -80: bullish_count += 1
+        elif latest_williams_r > -20: bearish_count += 1
         else: neutral_count += 1
 
         # Only let the ML prediction vote (+2 / -2) if it beats both directional and MAE baselines
@@ -1102,6 +1143,11 @@ def predict_stock(ticker: str) -> Optional[Dict[str, Any]]:
             'rsi': latest_rsi,
             'stoch_k': latest_stoch_k,
             'stoch_d': latest_stoch_d,
+            'adx': latest_adx,
+            'cci': latest_cci,
+            'williams_r': latest_williams_r,
+            'roc_10': latest_roc_10,
+            'obv_trend': obv_trend,
             'annualized_volatility_pct': latest_vol,
             'pivot': pivot,
             'support_s1': s1,

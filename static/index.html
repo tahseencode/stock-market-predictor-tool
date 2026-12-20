@@ -433,7 +433,10 @@
                   <button type="button" class="tool-btn ind-toggle-btn ind-active" data-scope="equity" data-ind="sma20">SMA 20</button>
                   <button type="button" class="tool-btn ind-toggle-btn ind-active" data-scope="equity" data-ind="sma50">SMA 50</button>
                   <button type="button" class="tool-btn ind-toggle-btn" data-scope="equity" data-ind="ema12">EMA 12</button>
+                  <button type="button" class="tool-btn ind-toggle-btn" data-scope="equity" data-ind="ema26">EMA 26</button>
+                  <button type="button" class="tool-btn ind-toggle-btn" data-scope="equity" data-ind="vwap">VWAP (20D)</button>
                   <button type="button" class="tool-btn ind-toggle-btn" data-scope="equity" data-ind="bb">Bollinger (20,2)</button>
+                  <button type="button" class="tool-btn ind-toggle-btn" data-scope="equity" data-ind="donchian">Donchian (20D)</button>
                   <button type="button" class="tool-btn ind-toggle-btn" data-scope="equity" data-ind="pivots">S1 / R1 Pivots</button>
                 </div>
               </div>
@@ -676,20 +679,55 @@
                 </div>
               </div>
 
-              <!-- Consensus Card -->
-              <div class="card" style="display: flex; flex-direction: column; gap: 16px;">
+              <!-- Consensus & Extended Oscillators Card -->
+              <div class="card" style="display: flex; flex-direction: column; gap: 12px;">
                 <div class="card-title-group">
-                  <h3 class="card-title">Technical Consensus</h3>
-                  <p class="card-subtitle">Aggregated multi-indicator signal weight</p>
+                  <h3 class="card-title">Trend & Momentum Matrix</h3>
+                  <p class="card-subtitle">Aggregated consensus and extended oscillators</p>
                 </div>
 
                 <div class="metric-tile">
                   <span class="metric-tile-label">Consensus Stance</span>
                   <span id="consensusBadge" class="metric-tile-value" style="font-size: 16px; color: var(--neon-green);">Bullish Setup</span>
-                  <div style="display: flex; gap: 12px; margin-top: 8px; font-size: 12px;">
+                  <div style="display: flex; gap: 12px; margin-top: 6px; font-size: 12px;">
                     <span style="color: var(--neon-green); font-weight: 700;"><span id="bullishCount">0</span> Buy</span>
                     <span style="color: var(--purple-vibrant); font-weight: 700;"><span id="neutralCount">0</span> Neutral</span>
                     <span style="color: var(--magenta); font-weight: 700;"><span id="bearishCount">0</span> Sell</span>
+                  </div>
+                </div>
+
+                <div class="metric-grid-2">
+                  <div class="metric-tile">
+                    <span class="metric-tile-label">
+                      <span>ADX (14)</span>
+                      <span id="adxStatus" class="meta-badge">Trend</span>
+                    </span>
+                    <span id="adxValue" class="metric-tile-value" style="font-size: 17px;">--</span>
+                    <span class="metric-tile-sub">&gt;25 Trending · &lt;20 Range</span>
+                  </div>
+
+                  <div class="metric-tile">
+                    <span class="metric-tile-label">
+                      <span>CCI (20)</span>
+                      <span id="cciStatus" class="meta-badge">Neutral</span>
+                    </span>
+                    <span id="cciValue" class="metric-tile-value" style="font-size: 17px;">--</span>
+                    <span class="metric-tile-sub">&gt;+100 Bull · &lt;-100 Bear</span>
+                  </div>
+
+                  <div class="metric-tile">
+                    <span class="metric-tile-label">
+                      <span>Williams %R</span>
+                      <span id="williamsRStatus" class="meta-badge">Neutral</span>
+                    </span>
+                    <span id="williamsRValue" class="metric-tile-value" style="font-size: 17px;">--</span>
+                    <span class="metric-tile-sub">-20 OB · -80 OS</span>
+                  </div>
+
+                  <div class="metric-tile">
+                    <span class="metric-tile-label">ROC (10D) / OBV</span>
+                    <span id="roc10Value" class="metric-tile-value" style="font-size: 17px;">--</span>
+                    <span id="obvTrendValue" class="metric-tile-sub">OBV: --</span>
                   </div>
                 </div>
               </div>
@@ -937,7 +975,10 @@
               <button type="button" class="tool-btn ind-toggle-btn ind-active" data-scope="crypto" data-ind="sma20">SMA 20</button>
               <button type="button" class="tool-btn ind-toggle-btn ind-active" data-scope="crypto" data-ind="sma50">SMA 50</button>
               <button type="button" class="tool-btn ind-toggle-btn" data-scope="crypto" data-ind="ema12">EMA 12</button>
+              <button type="button" class="tool-btn ind-toggle-btn" data-scope="crypto" data-ind="ema26">EMA 26</button>
+              <button type="button" class="tool-btn ind-toggle-btn" data-scope="crypto" data-ind="vwap">VWAP (20D)</button>
               <button type="button" class="tool-btn ind-toggle-btn" data-scope="crypto" data-ind="bb">Bollinger (20,2)</button>
+              <button type="button" class="tool-btn ind-toggle-btn" data-scope="crypto" data-ind="donchian">Donchian (20D)</button>
             </div>
           </div>
           <div id="cryptoToolHint" class="tool-status-hint">Hover chart to inspect prices, or select H-Line, Trend Line, or Fib to draw.</div>

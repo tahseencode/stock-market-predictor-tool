@@ -245,6 +245,13 @@ def predict_crypto(query: str, days: int = 7) -> Optional[Dict[str, Any]]:
             return None
         latest_rsi = safe_float(df["rsi_14"].iloc[-1], 50.0)
         latest_atr = safe_float(df["atr_raw"].iloc[-1], last_price * 0.03)
+        latest_adx = safe_float(df["adx_14"].iloc[-1], 20.0) if "adx_14" in df else 20.0
+        latest_cci = safe_float(df["cci_20"].iloc[-1], 0.0) if "cci_20" in df else 0.0
+        latest_williams_r = safe_float(df["williams_r"].iloc[-1], -50.0) if "williams_r" in df else -50.0
+        latest_roc_10 = safe_float(df["roc_10"].iloc[-1], 0.0) if "roc_10" in df else 0.0
+        obv_now = safe_float(df["obv"].iloc[-1], 0.0) if "obv" in df else 0.0
+        obv_sma = safe_float(df["obv_sma20"].iloc[-1], 0.0) if "obv_sma20" in df else 0.0
+        obv_trend = "Accumulation" if obv_now >= obv_sma else "Distribution"
         # Crypto trades 365 days/year
         latest_vol = safe_float(df["ret_1d"].rolling(20).std().iloc[-1], 0.04) * np.sqrt(365) * 100.0
 
@@ -322,6 +329,11 @@ def predict_crypto(query: str, days: int = 7) -> Optional[Dict[str, Any]]:
             "beats_baseline": beats_baseline,
             "backtest_series": ens_1d.get("backtest_series", {"dates": [], "actual": [], "predicted": []}),
             "rsi": round(latest_rsi, 1),
+            "adx": round(latest_adx, 1),
+            "cci": round(latest_cci, 1),
+            "williams_r": round(latest_williams_r, 1),
+            "roc_10": round(latest_roc_10, 2),
+            "obv_trend": obv_trend,
             "atr": round(latest_atr, precision),
             "annualized_volatility_pct": round(latest_vol, 1),
             "history": history,
