@@ -341,11 +341,15 @@ async function analyzeStock(query, market = null) {
   showLoading();
   hideError();
 
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 25000);
+
   try {
     let url = `/api/predict?query=${encodeURIComponent(query)}`;
     if (market) url += `&market=${encodeURIComponent(market)}`;
 
-    const res = await fetch(url);
+    const res = await fetch(url, { signal: controller.signal });
+    clearTimeout(timeoutId);
     const result = await res.json();
     if (reqId !== stockRequestSeq) return; // Ignore stale out-of-order response
 
@@ -362,8 +366,12 @@ async function analyzeStock(query, market = null) {
     resultsSection.style.display = "flex";
 
   } catch (err) {
+    clearTimeout(timeoutId);
     if (reqId !== stockRequestSeq) return;
-    showError("A network error occurred while connecting to the quantitative backend. Please check server status.");
+    const msg = err.name === "AbortError"
+      ? "Request timed out while training models. Click Retry to load from cache."
+      : "A network error occurred while connecting to the quantitative backend. Please check server status.";
+    showError(msg);
     hideLoading();
   }
 }
@@ -1053,8 +1061,12 @@ async function analyzeCrypto(symbol, days = 7) {
   cryptoPredictBtn.disabled = true;
   cryptoPredictBtn.style.opacity = "0.6";
 
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 25000);
+
   try {
-    const res = await fetch(`/api/crypto/${encodeURIComponent(symbol)}?days=${encodeURIComponent(days)}`);
+    const res = await fetch(`/api/crypto/${encodeURIComponent(symbol)}?days=${encodeURIComponent(days)}`, { signal: controller.signal });
+    clearTimeout(timeoutId);
     const data = await res.json();
     if (reqId !== cryptoRequestSeq) return; // Ignore stale out-of-order response
     if (!res.ok) {
@@ -1068,8 +1080,11 @@ async function analyzeCrypto(symbol, days = 7) {
     renderCryptoData(data, days);
     cryptoResults.style.display = "flex";
   } catch (err) {
+    clearTimeout(timeoutId);
     if (reqId !== cryptoRequestSeq) return;
-    cryptoErrorMessage.textContent = err.message || "Network error while fetching crypto forecast.";
+    cryptoErrorMessage.textContent = err.name === "AbortError"
+      ? "Crypto forecast timed out. Click Retry to try again."
+      : (err.message || "Network error while fetching crypto forecast.");
     cryptoErrorBanner.style.display = "flex";
   } finally {
     if (reqId === cryptoRequestSeq) {

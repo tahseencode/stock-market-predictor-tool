@@ -700,12 +700,19 @@ FEATURE_COLS = [
 ]
 
 
-def _build_ensemble_models():
+def _build_ensemble_models(fast: bool = False):
     """Creates a diverse 4-model ensemble combining tree ensembles, Huber boosting, and Ridge regression."""
-    tree_jobs = 1 if os.environ.get("VERCEL") else -1
+    is_vercel = bool(os.environ.get("VERCEL"))
+    tree_jobs = 1 if is_vercel else -1
+    if fast or is_vercel:
+        n_trees = 45 if fast else 75
+        n_gbr = 40 if fast else 55
+    else:
+        n_trees = 120
+        n_gbr = 80
     return {
         "rf": RandomForestRegressor(
-            n_estimators=120,
+            n_estimators=n_trees,
             max_depth=5,
             min_samples_leaf=5,
             max_features=0.7,
@@ -713,7 +720,7 @@ def _build_ensemble_models():
             n_jobs=tree_jobs,
         ),
         "et": ExtraTreesRegressor(
-            n_estimators=120,
+            n_estimators=n_trees,
             max_depth=6,
             min_samples_leaf=5,
             max_features=0.7,
@@ -721,8 +728,8 @@ def _build_ensemble_models():
             n_jobs=tree_jobs,
         ),
         "gbr": GradientBoostingRegressor(
-            n_estimators=80,
-            learning_rate=0.03,
+            n_estimators=n_gbr,
+            learning_rate=0.035 if (fast or is_vercel) else 0.03,
             max_depth=3,
             subsample=0.8,
             loss="huber",
@@ -764,52 +771,57 @@ def train_and_predict_ensemble(
     X = clean_df[feature_cols].replace([np.inf, -np.inf], np.nan).ffill().fillna(0.0)
     y = clean_df[target_col]
 
+    is_vercel = bool(os.environ.get("VERCEL"))
     gap = max(int(horizon), 5)
     n_total = len(clean_df)
+    target_splits = 3 if is_vercel else 5
     if n_total >= 360:
-        n_splits, test_size = 5, 60
+        n_splits, test_size = target_splits, 60
     else:
         test_size = max(12, min(60, (n_total - 35) // 6))
-        n_splits = min(5, max(2, (n_total - 25) // (test_size + gap)))
+        n_splits = min(target_splits, max(2, (n_total - 25) // (test_size + gap)))
 
     tscv = TimeSeriesSplit(n_splits=n_splits, gap=gap, test_size=test_size)
     oos = pd.Series(np.nan, index=y.index, dtype=float)
-    last_weights = {"rf": 0.25, "et": 0.25, "gbr": 0.30, "ridge": 0.20}
+    learned_weights = None
 
     for tr, te in tscv.split(X):
         X_tr, y_tr = X.iloc[tr], y.iloc[tr]
         X_te = X.iloc[te]
 
-        # Inner chronological validation slice to learn per-model inverse-MAE weights
-        val_split = max(20, int(len(X_tr) * 0.8))
-        weights_map = {"rf": 0.25, "et": 0.25, "gbr": 0.30, "ridge": 0.20}
-        if len(X_tr) - val_split >= 12:
-            X_sub, X_val = X_tr.iloc[:val_split], X_tr.iloc[val_split:]
-            y_sub, y_val = y_tr.iloc[:val_split], y_tr.iloc[val_split:]
-            lo_s, hi_s = np.quantile(y_sub, [0.01, 0.99])
-            y_sub_w = y_sub.clip(lo_s, hi_s)
-            sw_sub = np.exp(np.linspace(-1.5, 0.0, len(X_sub)))
+        # Learn per-model inverse-MAE weights once on the first chronological validation slice
+        if learned_weights is None:
+            weights_map = {"rf": 0.25, "et": 0.25, "gbr": 0.30, "ridge": 0.20}
+            val_split = max(20, int(len(X_tr) * 0.8))
+            if len(X_tr) - val_split >= 12:
+                X_sub, X_val = X_tr.iloc[:val_split], X_tr.iloc[val_split:]
+                y_sub, y_val = y_tr.iloc[:val_split], y_tr.iloc[val_split:]
+                lo_s, hi_s = np.quantile(y_sub, [0.01, 0.99])
+                y_sub_w = y_sub.clip(lo_s, hi_s)
+                sw_sub = np.exp(np.linspace(-1.5, 0.0, len(X_sub)))
 
-            val_models = _build_ensemble_models()
-            inv_maes = {}
-            for name, mdl in val_models.items():
-                _fit_with_weights(mdl, X_sub, y_sub_w, sw_sub)
-                mae_v = float(np.mean(np.abs(y_val.values - mdl.predict(X_val))))
-                inv_maes[name] = 1.0 / (mae_v + 1e-6)
-            total_inv = sum(inv_maes.values())
-            weights_map = {k: v / total_inv for k, v in inv_maes.items()}
-        last_weights = weights_map
+                val_models = _build_ensemble_models(fast=True)
+                inv_maes = {}
+                for name, mdl in val_models.items():
+                    _fit_with_weights(mdl, X_sub, y_sub_w, sw_sub)
+                    mae_v = float(np.mean(np.abs(y_val.values - mdl.predict(X_val))))
+                    inv_maes[name] = 1.0 / (mae_v + 1e-6)
+                total_inv = sum(inv_maes.values())
+                weights_map = {k: v / total_inv for k, v in inv_maes.items()}
+            learned_weights = weights_map
 
         lo_tr, hi_tr = np.quantile(y_tr, [0.01, 0.99])
         y_tr_w = y_tr.clip(lo_tr, hi_tr)
         sw_tr = np.exp(np.linspace(-1.5, 0.0, len(X_tr)))
 
-        fold_models = _build_ensemble_models()
+        fold_models = _build_ensemble_models(fast=True)
         fold_pred = np.zeros(len(X_te))
         for name, mdl in fold_models.items():
             _fit_with_weights(mdl, X_tr, y_tr_w, sw_tr)
-            fold_pred += weights_map[name] * mdl.predict(X_te)
+            fold_pred += learned_weights[name] * mdl.predict(X_te)
         oos.iloc[te] = fold_pred
+
+    last_weights = learned_weights or {"rf": 0.25, "et": 0.25, "gbr": 0.30, "ridge": 0.20}
 
     m = oos.notna()
     n_test = int(m.sum())

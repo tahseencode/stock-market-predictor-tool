@@ -485,12 +485,15 @@ def api_predict(
                 for ok in oldest:
                     del PREDICTION_CACHE[ok]
 
-    return {
-        "success": True,
-        "ticker": resolved_sym,
-        "data": result,
-        "cached": False
-    }
+    return JSONResponse(
+        content={
+            "success": True,
+            "ticker": resolved_sym,
+            "data": result,
+            "cached": False
+        },
+        headers={"Cache-Control": "public, max-age=300, s-maxage=1800, stale-while-revalidate=3600"},
+    )
 
 
 @app.get("/api/crypto/{symbol}")
@@ -537,7 +540,10 @@ def api_crypto(
                 for ok in oldest:
                     del PREDICTION_CACHE[ok]
 
-    return result
+    return JSONResponse(
+        content=result,
+        headers={"Cache-Control": "public, max-age=300, s-maxage=1800, stale-while-revalidate=3600"},
+    )
 
 @app.post("/api/chat")
 def api_chat(req: ChatRequest, request: Request):
