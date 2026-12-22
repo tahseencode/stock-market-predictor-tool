@@ -985,7 +985,7 @@ function updateSeoMeta(title, description) {
 }
 
 function formatMarkdown(text) {
-  return text
+  return escapeHtml(String(text || ""))
     .replace(/\*\*(.*?)\*\*/g, "<b>$1</b>")
     .replace(/\*(.*?)\*/g, "<i>$1</i>")
     .replace(/\n/g, "<br>");

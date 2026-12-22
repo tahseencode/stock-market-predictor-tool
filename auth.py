@@ -103,6 +103,14 @@ def init_auth_db() -> None:
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS revoked_tokens (
+                    token_hash TEXT PRIMARY KEY,
+                    expires_at REAL NOT NULL
+                )
+                """
+            )
             now = time.time()
 
             admin_user = os.environ.get("ADMIN_USERNAME", "admin").strip().lower()
@@ -221,6 +229,10 @@ def get_session_user(token: Optional[str]) -> Optional[Dict[str, Any]]:
     with _db_lock:
         conn = _get_conn()
         try:
+            tok_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+            rev_row = conn.execute("SELECT 1 FROM revoked_tokens WHERE token_hash = ?", (tok_hash,)).fetchone()
+            if rev_row is not None:
+                return None
             u_row = conn.execute("SELECT is_active FROM users WHERE username = ?", (username,)).fetchone()
             if u_row is not None and not u_row["is_active"]:
                 return None
@@ -232,10 +244,16 @@ def get_session_user(token: Optional[str]) -> Optional[Dict[str, Any]]:
 def revoke_session(token: Optional[str]) -> None:
     if not token:
         return
+    tok_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
     with _db_lock:
         conn = _get_conn()
         try:
             conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+            conn.execute(
+                "INSERT OR IGNORE INTO revoked_tokens (token_hash, expires_at) VALUES (?, ?)",
+                (tok_hash, time.time() + SESSION_TTL_SECONDS),
+            )
+            conn.execute("DELETE FROM revoked_tokens WHERE expires_at < ?", (time.time(),))
             conn.commit()
         finally:
             conn.close()
