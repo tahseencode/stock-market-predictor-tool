@@ -17,6 +17,7 @@ import re
 import argparse
 import logging
 import warnings
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from typing import Dict, Any, Optional, Tuple
 
 logger = logging.getLogger(__name__)
@@ -704,12 +705,15 @@ def _build_ensemble_models(fast: bool = False):
     """Creates a diverse 4-model ensemble combining tree ensembles, Huber boosting, and Ridge regression."""
     is_vercel = bool(os.environ.get("VERCEL"))
     tree_jobs = 1 if is_vercel else -1
-    if fast or is_vercel:
-        n_trees = 45 if fast else 75
-        n_gbr = 40 if fast else 55
+    if fast:
+        n_trees = 35
+        n_gbr = 30
+    elif is_vercel:
+        n_trees = 60
+        n_gbr = 45
     else:
-        n_trees = 120
-        n_gbr = 80
+        n_trees = 100
+        n_gbr = 70
     return {
         "rf": RandomForestRegressor(
             n_estimators=n_trees,
@@ -774,11 +778,12 @@ def train_and_predict_ensemble(
     is_vercel = bool(os.environ.get("VERCEL"))
     gap = max(int(horizon), 5)
     n_total = len(clean_df)
-    target_splits = 3 if is_vercel else 5
-    if n_total >= 360:
-        n_splits, test_size = target_splits, 60
+    target_splits = 3 if is_vercel else 4
+    target_test = 45 if is_vercel else 50
+    if n_total >= 320:
+        n_splits, test_size = target_splits, target_test
     else:
-        test_size = max(12, min(60, (n_total - 35) // 6))
+        test_size = max(12, min(target_test, (n_total - 35) // 6))
         n_splits = min(target_splits, max(2, (n_total - 25) // (test_size + gap)))
 
     tscv = TimeSeriesSplit(n_splits=n_splits, gap=gap, test_size=test_size)
@@ -928,8 +933,28 @@ def predict_stock(ticker: str) -> Optional[Dict[str, Any]]:
         dividend_yield = None
         avg_volume = None
 
-        try:
-            info = ticker_obj.info or {}
+        def _fetch_info():
+            try:
+                return ticker_obj.info or {}
+            except Exception:
+                return {}
+
+        def _fetch_history():
+            h = ticker_obj.history(period="5y", interval="1d")
+            if h.empty or len(h) < 60:
+                h = yf.download(ticker, period="5y", interval="1d", progress=False)
+            return h
+
+        with ThreadPoolExecutor(max_workers=2) as io_pool:
+            fut_hist = io_pool.submit(_fetch_history)
+            fut_info = io_pool.submit(_fetch_info)
+            hist = fut_hist.result()
+            try:
+                info = fut_info.result(timeout=2.5)
+            except (FuturesTimeoutError, Exception):
+                info = {}
+
+        if info:
             company_name = info.get('longName', info.get('shortName', ticker))
             sector = info.get('sector', sector)
             industry = info.get('industry', industry)
@@ -940,21 +965,22 @@ def predict_stock(ticker: str) -> Optional[Dict[str, Any]]:
             beta = info.get('beta')
             dividend_yield = info.get('dividendYield')
             avg_volume = info.get('averageVolume') or info.get('averageDailyVolume10Day')
-        except Exception:
-            pass
-            
-        # Download historical data (up to 10y for multi-regime learning)
-        hist = ticker_obj.history(period="10y", interval="1d")
-        if hist.empty or len(hist) < 60:
-            # Fallback to yf.download
-            hist = yf.download(ticker, period="10y", interval="1d", progress=False)
-            if hist.empty or len(hist) < 40:
-                return None
+
+        if hist.empty or len(hist) < 40:
+            return None
                 
         df = calculate_technical_indicators(hist)
 
-        # 1-Day Next Close Ensemble (walk-forward TimeSeriesSplit + 100% live refit)
-        ens_1d = train_and_predict_ensemble(df, FEATURE_COLS, target_col="target_return", horizon=1)
+        # Train 1-Day and 5-Day Walk-Forward Ensembles concurrently
+        with ThreadPoolExecutor(max_workers=2) as ml_pool:
+            fut_1d = ml_pool.submit(
+                train_and_predict_ensemble, df, FEATURE_COLS, "target_return", 1
+            )
+            fut_5d = ml_pool.submit(
+                train_and_predict_ensemble, df, FEATURE_COLS, "target_return_5d", 5
+            )
+            ens_1d = fut_1d.result()
+            ens_5d = fut_5d.result()
         if not ens_1d:
             return None
 
@@ -984,8 +1010,7 @@ def predict_stock(ticker: str) -> Optional[Dict[str, Any]]:
         range_lower = max(0.01, current_close * (1.0 + pred_return + resid_q[0]))
         range_upper = max(range_lower, current_close * (1.0 + pred_return + resid_q[1]))
 
-        # Direct 5-Day Swing Horizon Ensemble (gap=5 prevents 5-day label leakage)
-        ens_5d = train_and_predict_ensemble(df, FEATURE_COLS, target_col="target_return_5d", horizon=5)
+        # Direct 5-Day Swing Horizon Ensemble (already trained concurrently above)
         if ens_5d:
             pred_5d_return = float(np.clip(ens_5d["pred_return"], -0.25, 0.25))
             resid_q_5d = ens_5d["resid_q"]

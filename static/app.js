@@ -332,14 +332,59 @@ function hideSuggestions() {
   suggestionsDropdown.style.display = "none";
 }
 
+const CLIENT_CACHE_PREFIX = "marketpulse_cache_v1_";
+const CLIENT_CACHE_TTL_MS = 30 * 60 * 1000;
+const CLIENT_CACHE_FRESH_MS = 5 * 60 * 1000;
+
+function getClientCache(key, maxAgeMs = CLIENT_CACHE_TTL_MS) {
+  try {
+    const raw = localStorage.getItem(CLIENT_CACHE_PREFIX + key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed.ts !== "number" || !parsed.data) return null;
+    const ageMs = Date.now() - parsed.ts;
+    if (ageMs > maxAgeMs) return null;
+    return { data: parsed.data, ageMs };
+  } catch (_) {
+    return null;
+  }
+}
+
+function setClientCache(key, data) {
+  const payload = JSON.stringify({ ts: Date.now(), data });
+  try {
+    localStorage.setItem(CLIENT_CACHE_PREFIX + key, payload);
+  } catch (_) {
+    try {
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith(CLIENT_CACHE_PREFIX)) localStorage.removeItem(k);
+      }
+      localStorage.setItem(CLIENT_CACHE_PREFIX + key, payload);
+    } catch (_) {}
+  }
+}
+
 /**
- * Core Stock Analysis API Call
+ * Core Stock Analysis API Call (with stale-while-revalidate localStorage cache)
  */
 async function analyzeStock(query, market = null) {
   lastStockQuery = { query, market };
   const reqId = ++stockRequestSeq;
-  showLoading();
+  const cacheKey = `stock:${(query || "").trim().toUpperCase()}:${(market || "auto").toUpperCase()}`;
+  const cached = getClientCache(cacheKey);
+
   hideError();
+  if (cached) {
+    activeStockData = cached.data;
+    fullChartData = activeStockData.chart_data;
+    renderStockData(activeStockData);
+    hideLoading();
+    resultsSection.style.display = "flex";
+    if (cached.ageMs < CLIENT_CACHE_FRESH_MS) return;
+  } else {
+    showLoading();
+  }
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 25000);
@@ -354,11 +399,14 @@ async function analyzeStock(query, market = null) {
     if (reqId !== stockRequestSeq) return; // Ignore stale out-of-order response
 
     if (!res.ok || !result.success) {
-      showError(result.error || `Unable to analyze stock "${query}". Please verify the symbol or company name.`);
-      hideLoading();
+      if (!cached) {
+        showError(result.error || `Unable to analyze stock "${query}". Please verify the symbol or company name.`);
+        hideLoading();
+      }
       return;
     }
 
+    setClientCache(cacheKey, result.data);
     activeStockData = result.data;
     fullChartData = activeStockData.chart_data;
     renderStockData(activeStockData);
@@ -368,11 +416,13 @@ async function analyzeStock(query, market = null) {
   } catch (err) {
     clearTimeout(timeoutId);
     if (reqId !== stockRequestSeq) return;
-    const msg = err.name === "AbortError"
-      ? "Request timed out while training models. Click Retry to load from cache."
-      : "A network error occurred while connecting to the quantitative backend. Please check server status.";
-    showError(msg);
-    hideLoading();
+    if (!cached) {
+      const msg = err.name === "AbortError"
+        ? "Request timed out while training models. Click Retry to load from cache."
+        : "A network error occurred while connecting to the quantitative backend. Please check server status.";
+      showError(msg);
+      hideLoading();
+    }
   }
 }
 
@@ -1055,11 +1105,24 @@ function setupCryptoListeners() {
 async function analyzeCrypto(symbol, days = 7) {
   lastCryptoQuery = { symbol, days };
   const reqId = ++cryptoRequestSeq;
-  cryptoLoadingState.style.display = "flex";
-  cryptoResults.style.display = "none";
+  const cacheKey = `crypto:${(symbol || "").trim().toUpperCase()}:${days}`;
+  const cached = getClientCache(cacheKey);
+
   cryptoErrorBanner.style.display = "none";
-  cryptoPredictBtn.disabled = true;
-  cryptoPredictBtn.style.opacity = "0.6";
+  if (cached) {
+    document.querySelectorAll(".crypto-chip").forEach((chip) => {
+      chip.classList.toggle("active", (chip.getAttribute("data-coin") || "").toUpperCase() === (cached.data.base_symbol || "").toUpperCase());
+    });
+    renderCryptoData(cached.data, days);
+    cryptoLoadingState.style.display = "none";
+    cryptoResults.style.display = "flex";
+    if (cached.ageMs < CLIENT_CACHE_FRESH_MS) return;
+  } else {
+    cryptoLoadingState.style.display = "flex";
+    cryptoResults.style.display = "none";
+    cryptoPredictBtn.disabled = true;
+    cryptoPredictBtn.style.opacity = "0.6";
+  }
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 25000);
@@ -1073,6 +1136,7 @@ async function analyzeCrypto(symbol, days = 7) {
       throw new Error(data.detail || `Unable to load crypto data for "${symbol}".`);
     }
 
+    setClientCache(cacheKey, data);
     document.querySelectorAll(".crypto-chip").forEach((chip) => {
       chip.classList.toggle("active", (chip.getAttribute("data-coin") || "").toUpperCase() === (data.base_symbol || "").toUpperCase());
     });
@@ -1082,10 +1146,12 @@ async function analyzeCrypto(symbol, days = 7) {
   } catch (err) {
     clearTimeout(timeoutId);
     if (reqId !== cryptoRequestSeq) return;
-    cryptoErrorMessage.textContent = err.name === "AbortError"
-      ? "Crypto forecast timed out. Click Retry to try again."
-      : (err.message || "Network error while fetching crypto forecast.");
-    cryptoErrorBanner.style.display = "flex";
+    if (!cached) {
+      cryptoErrorMessage.textContent = err.name === "AbortError"
+        ? "Crypto forecast timed out. Click Retry to try again."
+        : (err.message || "Network error while fetching crypto forecast.");
+      cryptoErrorBanner.style.display = "flex";
+    }
   } finally {
     if (reqId === cryptoRequestSeq) {
       cryptoLoadingState.style.display = "none";

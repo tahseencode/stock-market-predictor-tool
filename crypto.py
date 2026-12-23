@@ -5,6 +5,7 @@ using Yahoo Finance daily OHLCV data and an Ensemble ML model (RandomForest + Gr
 """
 
 import logging
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from datetime import timedelta
 from typing import Dict, Any, Optional, List
 
@@ -197,22 +198,44 @@ def predict_crypto(query: str, days: int = 7) -> Optional[Dict[str, Any]]:
 
     try:
         ticker_obj = yf.Ticker(ticker)
-        name = ticker
-        try:
-            info = ticker_obj.info or {}
-            name = info.get("shortName") or info.get("longName") or ticker
-        except Exception:
-            pass
+        def _fetch_info():
+            try:
+                return ticker_obj.info or {}
+            except Exception:
+                return {}
 
-        hist = ticker_obj.history(period="10y", interval="1d")
-        if hist.empty or len(hist) < 60:
-            hist = yf.download(ticker, period="10y", interval="1d", progress=False)
-            if hist.empty or len(hist) < 40:
-                return None
+        def _fetch_history():
+            h = ticker_obj.history(period="5y", interval="1d")
+            if h.empty or len(h) < 60:
+                h = yf.download(ticker, period="5y", interval="1d", progress=False)
+            return h
+
+        with ThreadPoolExecutor(max_workers=2) as io_pool:
+            fut_hist = io_pool.submit(_fetch_history)
+            fut_info = io_pool.submit(_fetch_info)
+            hist = fut_hist.result()
+            try:
+                info = fut_info.result(timeout=2.5)
+            except (FuturesTimeoutError, Exception):
+                info = {}
+
+        name = (info.get("shortName") or info.get("longName") or ticker) if info else ticker
+        if hist.empty or len(hist) < 40:
+            return None
 
         df = calculate_technical_indicators(hist)
+        target_h_col = f"target_return_{days}d"
+        df[target_h_col] = (df["Close"].shift(-days) / df["Close"]) - 1.0
 
-        ens_1d = train_and_predict_ensemble(df, FEATURE_COLS, target_col="target_return", horizon=1)
+        with ThreadPoolExecutor(max_workers=2) as ml_pool:
+            fut_1d = ml_pool.submit(
+                train_and_predict_ensemble, df, FEATURE_COLS, "target_return", 1
+            )
+            fut_hd = ml_pool.submit(
+                train_and_predict_ensemble, df, FEATURE_COLS, target_h_col, days
+            )
+            ens_1d = fut_1d.result()
+            ens_hd = fut_hd.result()
         if not ens_1d:
             return None
 
@@ -230,9 +253,7 @@ def predict_crypto(query: str, days: int = 7) -> Optional[Dict[str, Any]]:
         base_daily_ret = float(np.clip(ens_1d["pred_return"], -0.10, 0.10))
 
         # Direct target-horizon ensemble (gap=max(days, 5)) for empirical multi-day residual quantiles
-        target_h_col = f"target_return_{days}d"
-        df[target_h_col] = (df["Close"].shift(-days) / df["Close"]) - 1.0
-        ens_hd = train_and_predict_ensemble(df, FEATURE_COLS, target_col=target_h_col, horizon=days)
+        # Direct H-Day Horizon Ensemble (already trained concurrently above)
         direct_hd_daily = None
         resid_q_hd = None
         if ens_hd:
