@@ -859,6 +859,7 @@ function renderChart(dates, histPrices, sma20, sma50, targetData, volume, curren
       plugins: {
         legend: { display: false },
         tooltip: {
+          enabled: chartToolsState.equity.activeTool === "pointer",
           backgroundColor: "rgba(15, 23, 42, 0.95)",
           titleColor: "#ffffff",
           bodyColor: "#f1f5f9",
@@ -1382,6 +1383,7 @@ function renderCryptoChart(d) {
       plugins: {
         legend: { display: false },
         tooltip: {
+          enabled: chartToolsState.crypto.activeTool === "pointer",
           backgroundColor: "rgba(15, 23, 42, 0.95)",
           titleColor: "#ffffff",
           bodyColor: "#f1f5f9",
@@ -1483,6 +1485,7 @@ function renderBacktestChart(canvasId, prevInstance, series, formatFn) {
       plugins: {
         legend: { display: false },
         tooltip: {
+          enabled: chartToolsState.crypto.activeTool === "pointer",
           backgroundColor: "rgba(15, 23, 42, 0.95)",
           titleColor: "#ffffff",
           bodyColor: "#f1f5f9",
@@ -2120,6 +2123,40 @@ function createDrawingsPlugin(scope, getTickerFn, formatPriceFn) {
         else if (state.activeTool === "fib") drawFib(state.pendingPoint, state.hoverPoint);
       }
 
+      // Precision crosshair + compact top-left coordinate pill while drawing (no blocking tooltip card)
+      if (state.activeTool !== "pointer" && state.hoverPoint) {
+        const hx = xForDate(state.hoverPoint.date);
+        const hy = scales.y.getPixelForValue(state.hoverPoint.price);
+
+        ctx.strokeStyle = "rgba(124, 58, 237, 0.4)";
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(hx, chartArea.top);
+        ctx.lineTo(hx, chartArea.bottom);
+        ctx.moveTo(chartArea.left, hy);
+        ctx.lineTo(chartArea.right, hy);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        let readout = `${state.hoverPoint.date}  •  ${formatPriceFn(state.hoverPoint.price)}`;
+        if (state.pendingPoint && state.activeTool === "trend" && state.pendingPoint.price > 0) {
+          const pct = ((state.hoverPoint.price - state.pendingPoint.price) / state.pendingPoint.price) * 100;
+          readout += `  (${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%)`;
+        }
+        ctx.font = "600 11px 'JetBrains Mono', monospace";
+        const pw = ctx.measureText(readout).width + 14;
+        const px = chartArea.left + 8;
+        const py = chartArea.top + 8;
+        ctx.fillStyle = "rgba(15, 23, 42, 0.84)";
+        ctx.fillRect(px, py, pw, 22);
+        ctx.strokeStyle = "rgba(124, 58, 237, 0.55)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(px, py, pw, 22);
+        ctx.fillStyle = "#f8fafc";
+        ctx.fillText(readout, px + 7, py + 15);
+      }
+
       ctx.restore();
     },
   };
@@ -2138,6 +2175,8 @@ function setupChartTools() {
 
   const redrawScope = (scope, rebuildDatasets = false) => {
     if (rebuildDatasets) {
+      chartToolsState[scope].pendingPoint = null;
+      chartToolsState[scope].hoverPoint = null;
       if (scope === "equity" && fullChartData && activeStockData) {
         renderFilteredChart(fullChartData, activeStockData.currency_sym || "$", currentTimeframe);
       } else if (scope === "crypto" && activeCryptoData) {
@@ -2146,7 +2185,23 @@ function setupChartTools() {
       return;
     }
     const ch = getChartObj(scope);
-    if (ch) ch.update("none");
+    if (ch) {
+      if (ch.options && ch.options.plugins && ch.options.plugins.tooltip) {
+        const isPointer = chartToolsState[scope].activeTool === "pointer";
+        ch.options.plugins.tooltip.enabled = isPointer;
+        if (!isPointer && ch.tooltip && typeof ch.tooltip.setActiveElements === "function") {
+          ch.tooltip.setActiveElements([], { x: 0, y: 0 });
+        }
+      }
+      ch.update("none");
+    }
+  };
+
+  const toolHints = {
+    pointer: "Hover chart to inspect prices, or select H-Line, Trend Line, or Fib to draw.",
+    hline: "Click anywhere on the chart to place a Horizontal Price Line.",
+    trend: "Click the start point of your Trend Line (Esc or right-click to cancel).",
+    fib: "Click the swing high/low start point for Fibonacci Retracement (Esc to cancel).",
   };
 
   // Drawing tool buttons
@@ -2166,13 +2221,7 @@ function setupChartTools() {
       const canvas = document.getElementById(scope === "equity" ? "priceChart" : "cryptoChart");
       if (canvas) canvas.classList.toggle("tool-crosshair", tool !== "pointer");
 
-      const hints = {
-        pointer: "Hover chart to inspect prices, or select H-Line, Trend Line, or Fib to draw.",
-        hline: "Click anywhere on the chart to place a Horizontal Price Line.",
-        trend: "Click the start point of your Trend Line.",
-        fib: "Click the swing high/low start point for Fibonacci Retracement.",
-      };
-      setHint(scope, hints[tool] || hints.pointer);
+      setHint(scope, toolHints[tool] || toolHints.pointer);
       redrawScope(scope);
     });
   });
@@ -2230,10 +2279,31 @@ function setupChartTools() {
 
     canvas.addEventListener("mousemove", (e) => {
       const st = chartToolsState[scope];
-      if (!st.pendingPoint) return;
+      if (st.activeTool === "pointer") return;
       const pt = getChartPoint(e);
       if (pt) {
         st.hoverPoint = pt;
+        redrawScope(scope);
+      } else if (st.hoverPoint) {
+        st.hoverPoint = null;
+        redrawScope(scope);
+      }
+    });
+
+    canvas.addEventListener("mouseleave", () => {
+      const st = chartToolsState[scope];
+      if (st.hoverPoint) {
+        st.hoverPoint = null;
+        redrawScope(scope);
+      }
+    });
+
+    canvas.addEventListener("contextmenu", (e) => {
+      const st = chartToolsState[scope];
+      if (st.pendingPoint) {
+        e.preventDefault();
+        st.pendingPoint = null;
+        setHint(scope, toolHints[st.activeTool] || toolHints.pointer);
         redrawScope(scope);
       }
     });
@@ -2258,7 +2328,8 @@ function setupChartTools() {
         if (!st.pendingPoint) {
           st.pendingPoint = pt;
           st.hoverPoint = pt;
-          setHint(scope, "Click the second point to finish drawing.");
+          setHint(scope, "Click the second point to finish drawing (Esc or right-click to cancel).");
+          redrawScope(scope);
         } else {
           list.push({ type: st.activeTool, p1: st.pendingPoint, p2: pt });
           saveDrawings(ticker, list);
@@ -2267,6 +2338,18 @@ function setupChartTools() {
           setHint(scope, "Drawing saved. Click again to draw another or switch to Cursor.");
           redrawScope(scope);
         }
+      }
+    });
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    ["equity", "crypto"].forEach((scope) => {
+      const st = chartToolsState[scope];
+      if (st.pendingPoint) {
+        st.pendingPoint = null;
+        setHint(scope, toolHints[st.activeTool] || toolHints.pointer);
+        redrawScope(scope);
       }
     });
   });
