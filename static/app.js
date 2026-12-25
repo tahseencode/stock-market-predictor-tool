@@ -2064,27 +2064,139 @@ function createDrawingsPlugin(scope, getTickerFn, formatPriceFn) {
         ctx.fillText(label, chartArea.right - tw + 3, boxY + 12);
       };
 
-      const drawTrend = (p1, p2, dashed = false) => {
+      const drawVLine = (dateStr, color = "#0284c7") => {
+        const x = xForDate(dateStr);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(x, chartArea.top);
+        ctx.lineTo(x, chartArea.bottom);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.font = "600 10px 'JetBrains Mono', monospace";
+        const tw = ctx.measureText(dateStr).width + 10;
+        const boxX = Math.min(Math.max(x - tw / 2, chartArea.left + 2), chartArea.right - tw - 2);
+        ctx.fillStyle = color;
+        ctx.fillRect(boxX, chartArea.bottom - 19, tw, 17);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(dateStr, boxX + 5, chartArea.bottom - 7);
+      };
+
+      const drawTrend = (p1, p2, dashed = false, extendRay = false) => {
         const x1 = xForDate(p1.date);
         const y1 = scales.y.getPixelForValue(p1.price);
         const x2 = xForDate(p2.date);
         const y2 = scales.y.getPixelForValue(p2.price);
 
-        ctx.strokeStyle = "#2563eb";
+        let endX = x2;
+        let endY = y2;
+        if (extendRay && Math.abs(x2 - x1) > 1) {
+          const dx = x2 - x1;
+          const dy = y2 - y1;
+          const targetX = dx > 0 ? chartArea.right : chartArea.left;
+          const t = (targetX - x1) / dx;
+          endX = targetX;
+          endY = y1 + dy * t;
+        }
+
+        ctx.strokeStyle = extendRay ? "#9333ea" : "#2563eb";
         ctx.lineWidth = 2;
         ctx.setLineDash(dashed ? [4, 4] : []);
         ctx.beginPath();
         ctx.moveTo(x1, y1);
-        ctx.lineTo(x2, y2);
+        ctx.lineTo(endX, endY);
         ctx.stroke();
         ctx.setLineDash([]);
 
         [ [x1, y1], [x2, y2] ].forEach(([ax, ay]) => {
-          ctx.fillStyle = "#2563eb";
+          ctx.fillStyle = extendRay ? "#9333ea" : "#2563eb";
           ctx.beginPath();
           ctx.arc(ax, ay, 3.5, 0, Math.PI * 2);
           ctx.fill();
         });
+      };
+
+      const drawRect = (p1, p2, dashed = false) => {
+        const x1 = xForDate(p1.date);
+        const y1 = scales.y.getPixelForValue(p1.price);
+        const x2 = xForDate(p2.date);
+        const y2 = scales.y.getPixelForValue(p2.price);
+        const rx = Math.min(x1, x2);
+        const ry = Math.min(y1, y2);
+        const rw = Math.max(4, Math.abs(x2 - x1));
+        const rh = Math.max(4, Math.abs(y2 - y1));
+
+        ctx.fillStyle = "rgba(124, 58, 237, 0.12)";
+        ctx.fillRect(rx, ry, rw, rh);
+        ctx.strokeStyle = "#7c3aed";
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash(dashed ? [4, 3] : []);
+        ctx.strokeRect(rx, ry, rw, rh);
+        ctx.setLineDash([]);
+      };
+
+      const drawMeasure = (p1, p2) => {
+        const x1 = xForDate(p1.date);
+        const y1 = scales.y.getPixelForValue(p1.price);
+        const x2 = xForDate(p2.date);
+        const y2 = scales.y.getPixelForValue(p2.price);
+        const isUp = p2.price >= p1.price;
+        const fillCol = isUp ? "rgba(16, 185, 129, 0.14)" : "rgba(239, 68, 68, 0.14)";
+        const strokeCol = isUp ? "#059669" : "#dc2626";
+
+        const rx = Math.min(x1, x2);
+        const ry = Math.min(y1, y2);
+        const rw = Math.max(2, Math.abs(x2 - x1));
+        const rh = Math.max(2, Math.abs(y2 - y1));
+
+        ctx.fillStyle = fillCol;
+        ctx.fillRect(rx, ry, rw, rh);
+        ctx.strokeStyle = strokeCol;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 3]);
+        ctx.strokeRect(rx, ry, rw, rh);
+        ctx.setLineDash([]);
+
+        const idx1 = chart.data.labels.indexOf(p1.date);
+        const idx2 = chart.data.labels.indexOf(p2.date);
+        const bars = (idx1 >= 0 && idx2 >= 0) ? Math.abs(idx2 - idx1) : 0;
+        const diff = p2.price - p1.price;
+        const pct = p1.price > 0 ? (diff / p1.price) * 100 : 0;
+        const label = `${diff >= 0 ? "+" : ""}${formatPriceFn(diff)} (${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%) • ${bars} bars`;
+
+        ctx.font = "600 10px 'JetBrains Mono', monospace";
+        const tw = ctx.measureText(label).width + 12;
+        const bx = Math.min(Math.max(rx + rw / 2 - tw / 2, chartArea.left + 4), chartArea.right - tw - 4);
+        const by = Math.max(chartArea.top + 4, ry - 22);
+        ctx.fillStyle = strokeCol;
+        ctx.fillRect(bx, by, tw, 18);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(label, bx + 6, by + 12.5);
+      };
+
+      const drawNote = (p, text) => {
+        if (!text) return;
+        const x = xForDate(p.date);
+        const y = scales.y.getPixelForValue(p.price);
+
+        ctx.fillStyle = "#f59e0b";
+        ctx.beginPath();
+        ctx.arc(x, y, 4, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.font = "600 11px 'Plus Jakarta Sans', sans-serif";
+        const tw = ctx.measureText(text).width + 14;
+        const bx = Math.min(Math.max(x + 6, chartArea.left + 4), chartArea.right - tw - 4);
+        const by = Math.max(chartArea.top + 4, y - 24);
+        ctx.fillStyle = "rgba(15, 23, 42, 0.9)";
+        ctx.fillRect(bx, by, tw, 20);
+        ctx.strokeStyle = "#f59e0b";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(bx, by, tw, 20);
+        ctx.fillStyle = "#fef3c7";
+        ctx.fillText(text, bx + 7, by + 14);
       };
 
       const drawFib = (p1, p2) => {
@@ -2113,13 +2225,21 @@ function createDrawingsPlugin(scope, getTickerFn, formatPriceFn) {
 
       drawings.forEach((d) => {
         if (d.type === "hline") drawHLine(d.price);
-        else if (d.type === "trend") drawTrend(d.p1, d.p2, false);
+        else if (d.type === "vline") drawVLine(d.date);
+        else if (d.type === "trend") drawTrend(d.p1, d.p2, false, false);
+        else if (d.type === "ray") drawTrend(d.p1, d.p2, false, true);
+        else if (d.type === "rect") drawRect(d.p1, d.p2, false);
+        else if (d.type === "measure") drawMeasure(d.p1, d.p2);
+        else if (d.type === "text") drawNote(d.p1, d.text);
         else if (d.type === "fib") drawFib(d.p1, d.p2);
       });
 
       // Live rubber-band preview when placing 2nd point
       if (state.pendingPoint && state.hoverPoint) {
-        if (state.activeTool === "trend") drawTrend(state.pendingPoint, state.hoverPoint, true);
+        if (state.activeTool === "trend") drawTrend(state.pendingPoint, state.hoverPoint, true, false);
+        else if (state.activeTool === "ray") drawTrend(state.pendingPoint, state.hoverPoint, true, true);
+        else if (state.activeTool === "rect") drawRect(state.pendingPoint, state.hoverPoint, true);
+        else if (state.activeTool === "measure") drawMeasure(state.pendingPoint, state.hoverPoint);
         else if (state.activeTool === "fib") drawFib(state.pendingPoint, state.hoverPoint);
       }
 
@@ -2140,7 +2260,7 @@ function createDrawingsPlugin(scope, getTickerFn, formatPriceFn) {
         ctx.setLineDash([]);
 
         let readout = `${state.hoverPoint.date}  •  ${formatPriceFn(state.hoverPoint.price)}`;
-        if (state.pendingPoint && state.activeTool === "trend" && state.pendingPoint.price > 0) {
+        if (state.pendingPoint && ["trend", "ray", "measure"].includes(state.activeTool) && state.pendingPoint.price > 0) {
           const pct = ((state.hoverPoint.price - state.pendingPoint.price) / state.pendingPoint.price) * 100;
           readout += `  (${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%)`;
         }
@@ -2198,10 +2318,15 @@ function setupChartTools() {
   };
 
   const toolHints = {
-    pointer: "Hover chart to inspect prices, or select H-Line, Trend Line, or Fib to draw.",
+    pointer: "Hover chart to inspect prices, or select a drawing tool above.",
     hline: "Click anywhere on the chart to place a Horizontal Price Line.",
+    vline: "Click anywhere on the chart to place a Vertical Date Line.",
     trend: "Click the start point of your Trend Line (Esc or right-click to cancel).",
+    ray: "Click the start point of your Extended Ray (Esc or right-click to cancel).",
+    rect: "Click the first corner of your Support/Resistance Zone (Esc to cancel).",
     fib: "Click the swing high/low start point for Fibonacci Retracement (Esc to cancel).",
+    measure: "Click the start point to measure price change and bar count.",
+    text: "Click anywhere on the chart to pin a custom text note.",
   };
 
   // Drawing tool buttons
@@ -2226,7 +2351,7 @@ function setupChartTools() {
     });
   });
 
-  // Undo / Clear buttons
+  // Undo / Clear / Export buttons
   document.querySelectorAll(".draw-action-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       const scope = btn.getAttribute("data-scope");
@@ -2237,10 +2362,20 @@ function setupChartTools() {
       if (action === "undo" && list.length) {
         list.pop();
         saveDrawings(ticker, list);
+        redrawScope(scope);
       } else if (action === "clear") {
         saveDrawings(ticker, []);
+        redrawScope(scope);
+      } else if (action === "export") {
+        const ch = getChartObj(scope);
+        if (ch && ch.canvas) {
+          const link = document.createElement("a");
+          link.download = `${ticker.replace(/[^a-zA-Z0-9._-]/g, "_")}-chart.png`;
+          link.href = ch.canvas.toDataURL("image/png", 1.0);
+          link.click();
+          setHint(scope, `Exported ${ticker} chart PNG.`);
+        }
       }
-      redrawScope(scope);
     });
   });
 
@@ -2324,7 +2459,24 @@ function setupChartTools() {
         return;
       }
 
-      if (st.activeTool === "trend" || st.activeTool === "fib") {
+      if (st.activeTool === "vline") {
+        list.push({ type: "vline", date: pt.date });
+        saveDrawings(ticker, list);
+        redrawScope(scope);
+        return;
+      }
+
+      if (st.activeTool === "text") {
+        const note = window.prompt("Enter chart annotation (e.g., Breakout, Support, Earnings):", "");
+        if (note && note.trim()) {
+          list.push({ type: "text", p1: pt, text: note.trim().slice(0, 48) });
+          saveDrawings(ticker, list);
+          redrawScope(scope);
+        }
+        return;
+      }
+
+      if (["trend", "ray", "rect", "fib", "measure"].includes(st.activeTool)) {
         if (!st.pendingPoint) {
           st.pendingPoint = pt;
           st.hoverPoint = pt;
