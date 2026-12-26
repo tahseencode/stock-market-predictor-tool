@@ -1102,6 +1102,9 @@ def predict_stock(ticker: str) -> Optional[Dict[str, Any]]:
         chart_slice = df.iloc[-252:].copy() if len(df) >= 252 else df.copy()
         px_prec = 4 if current_close < 1 else 2
         dates_list = [d.strftime('%Y-%m-%d') if hasattr(d, 'strftime') else str(d)[:10] for d in chart_slice.index]
+        open_list = [round(safe_float(p, current_close), px_prec) for p in chart_slice['Open']]
+        high_list = [round(safe_float(p, current_close), px_prec) for p in chart_slice['High']]
+        low_list = [round(safe_float(p, current_close), px_prec) for p in chart_slice['Low']]
         close_list = [round(safe_float(p, current_close), px_prec) for p in chart_slice['Close']]
         sma20_series = df['Close'].rolling(20, min_periods=5).mean().reindex(chart_slice.index)
         sma50_series = df['Close'].rolling(50, min_periods=10).mean().reindex(chart_slice.index)
@@ -1119,6 +1122,9 @@ def predict_stock(ticker: str) -> Optional[Dict[str, Any]]:
             
         chart_data = {
             'dates': dates_list,
+            'opens': open_list,
+            'highs': high_list,
+            'lows': low_list,
             'prices': close_list,
             'sma20': sma20_list,
             'sma50': sma50_list,

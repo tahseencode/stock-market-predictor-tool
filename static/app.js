@@ -702,6 +702,19 @@ function renderFilteredChart(chartData, currencySym, timeframe) {
   targetData[dates.length - 2] = chartData.prices[totalLen - 1]; // Anchor to last close
   targetData[dates.length - 1] = chartData.predicted_price; // Next close projection
 
+  const opens = chartData.opens ? chartData.opens.slice(startIdx) : chartData.prices.slice(startIdx);
+  const highs = chartData.highs ? chartData.highs.slice(startIdx) : chartData.prices.slice(startIdx);
+  const lows = chartData.lows ? chartData.lows.slice(startIdx) : chartData.prices.slice(startIdx);
+  const closes = chartData.prices.slice(startIdx);
+  const ohlc = closes.map((c, i) => ({
+    o: opens[i] ?? c,
+    h: highs[i] ?? c,
+    l: lows[i] ?? c,
+    c,
+  }));
+  ohlc.push(null);
+  chartToolsState.equity.ohlc = ohlc;
+
   renderChart(dates, histPrices, sma20, sma50, targetData, volume, currencySym);
 }
 
@@ -741,13 +754,13 @@ function renderChart(dates, histPrices, sma20, sma50, targetData, volume, curren
       type: "line",
       label: "Close Price",
       data: histPrices,
-      borderColor: c.actual,
-      backgroundColor: "rgba(21, 128, 61, 0.06)",
-      borderWidth: 2,
-      fill: true,
+      borderColor: ind.candles ? "transparent" : c.actual,
+      backgroundColor: ind.candles ? "transparent" : "rgba(21, 128, 61, 0.06)",
+      borderWidth: ind.candles ? 0 : 2,
+      fill: !ind.candles,
       tension: 0.1,
       pointRadius: 0,
-      pointHoverRadius: 5,
+      pointHoverRadius: ind.candles ? 0 : 5,
       pointHoverBackgroundColor: c.actual,
       pointHoverBorderColor: "#ffffff",
       yAxisID: "y",
@@ -848,7 +861,10 @@ function renderChart(dates, histPrices, sma20, sma50, targetData, volume, curren
 
   priceChartInstance = new Chart(ctx, {
     data: { labels: dates, datasets },
-    plugins: [createDrawingsPlugin("equity", () => (activeStockData ? activeStockData.ticker : "EQUITY"), (v) => `${currencySym}${formatNumber(v)}`)],
+    plugins: [
+      createCandlestickPlugin("equity"),
+      createDrawingsPlugin("equity", () => (activeStockData ? activeStockData.ticker : "EQUITY"), (v) => `${currencySym}${formatNumber(v)}`),
+    ],
     options: {
       responsive: true,
       maintainAspectRatio: false,
@@ -875,7 +891,19 @@ function renderChart(dates, histPrices, sma20, sma50, targetData, volume, curren
               if (context.dataset.label === "Volume") {
                 return `Volume: ${Number(val).toLocaleString()}`;
               }
+              if (context.dataset.label === "Close Price" && chartToolsState.equity.indicators.candles) {
+                const bar = chartToolsState.equity.ohlc && chartToolsState.equity.ohlc[context.dataIndex];
+                if (bar) {
+                  return `O:${currencySym}${formatNumber(bar.o)}  H:${currencySym}${formatNumber(bar.h)}  L:${currencySym}${formatNumber(bar.l)}  C:${currencySym}${formatNumber(bar.c)}`;
+                }
+              }
               return `${context.dataset.label}: ${currencySym}${formatNumber(val)}`;
+            },
+            afterBody: function (items) {
+              if (!chartToolsState.equity.indicators.patterns || !items.length) return [];
+              const idx = items[0].dataIndex;
+              const p = (chartToolsState.equity.patterns || []).find((m) => m.index === idx);
+              return p ? [`Pattern: ${p.name} (${p.bias.toUpperCase()})`] : [];
             }
           }
         }
@@ -1281,6 +1309,14 @@ function renderCryptoChart(d) {
   const lowerBand = [...pad(H - 1), lastClose, ...d.forecast.map((p) => p.low)];
 
   const ind = chartToolsState.crypto.indicators;
+  const ohlc = d.history.map((p) => ({
+    o: p.open ?? p.close,
+    h: p.high ?? p.close,
+    l: p.low ?? p.close,
+    c: p.close,
+  })).concat(pad(F).map(() => null));
+  chartToolsState.crypto.ohlc = ohlc;
+
   const ema12 = ind.ema12 ? computeEMA(histClose, 12) : [];
   const ema26 = ind.ema26 ? computeEMA(histClose, 26) : [];
   const vwap20 = ind.vwap ? computeVWAP(histClose, volume, 20) : [];
@@ -1293,9 +1329,11 @@ function renderCryptoChart(d) {
 
   const datasets = [
     {
-      type: "line", label: "Close Price", data: histClose, borderColor: c.actual,
-      backgroundColor: "rgba(21, 128, 61, 0.06)", borderWidth: 2, fill: true,
-      tension: 0.15, pointRadius: 0, pointHoverRadius: 5, yAxisID: "y",
+      type: "line", label: "Close Price", data: histClose,
+      borderColor: ind.candles ? "transparent" : c.actual,
+      backgroundColor: ind.candles ? "transparent" : "rgba(21, 128, 61, 0.06)",
+      borderWidth: ind.candles ? 0 : 2, fill: !ind.candles,
+      tension: 0.15, pointRadius: 0, pointHoverRadius: ind.candles ? 0 : 5, yAxisID: "y",
     },
     {
       type: "line", label: "95% Upper Bound", data: upperBand, borderColor: "rgba(124, 58, 237, 0.35)",
@@ -1375,7 +1413,10 @@ function renderCryptoChart(d) {
 
   cryptoChartInstance = new Chart(ctx, {
     data: { labels, datasets },
-    plugins: [createDrawingsPlugin("crypto", () => (activeCryptoData ? activeCryptoData.symbol : "CRYPTO"), (v) => formatCryptoPrice(v))],
+    plugins: [
+      createCandlestickPlugin("crypto"),
+      createDrawingsPlugin("crypto", () => (activeCryptoData ? activeCryptoData.symbol : "CRYPTO"), (v) => formatCryptoPrice(v)),
+    ],
     options: {
       responsive: true,
       maintainAspectRatio: false,
@@ -1399,7 +1440,19 @@ function renderCryptoChart(d) {
               if (context.dataset.label === "Volume") {
                 return `Volume: ${Number(val).toLocaleString()}`;
               }
+              if (context.dataset.label === "Close Price" && chartToolsState.crypto.indicators.candles) {
+                const bar = chartToolsState.crypto.ohlc && chartToolsState.crypto.ohlc[context.dataIndex];
+                if (bar) {
+                  return `O:${formatCryptoPrice(bar.o)}  H:${formatCryptoPrice(bar.h)}  L:${formatCryptoPrice(bar.l)}  C:${formatCryptoPrice(bar.c)}`;
+                }
+              }
               return `${context.dataset.label}: ${formatCryptoPrice(val)}`;
+            },
+            afterBody: function (items) {
+              if (!chartToolsState.crypto.indicators.patterns || !items.length) return [];
+              const idx = items[0].dataIndex;
+              const p = (chartToolsState.crypto.patterns || []).find((m) => m.index === idx);
+              return p ? [`Pattern: ${p.name} (${p.bias.toUpperCase()})`] : [];
             },
           },
         },
@@ -1930,15 +1983,185 @@ const chartToolsState = {
     activeTool: "pointer",
     pendingPoint: null,
     hoverPoint: null,
-    indicators: { sma20: true, sma50: true, ema12: false, ema26: false, vwap: false, bb: false, donchian: false, pivots: false },
+    ohlc: [],
+    patterns: [],
+    indicators: { candles: false, patterns: false, sma20: true, sma50: true, ema12: false, ema26: false, vwap: false, bb: false, donchian: false, pivots: false },
   },
   crypto: {
     activeTool: "pointer",
     pendingPoint: null,
     hoverPoint: null,
-    indicators: { sma20: true, sma50: true, ema12: false, ema26: false, vwap: false, bb: false, donchian: false },
+    ohlc: [],
+    patterns: [],
+    indicators: { candles: false, patterns: false, sma20: true, sma50: true, ema12: false, ema26: false, vwap: false, bb: false, donchian: false },
   },
 };
+
+function detectCandlestickPatterns(ohlc) {
+  const found = [];
+  if (!Array.isArray(ohlc) || ohlc.length < 3) return found;
+
+  for (let i = 0; i < ohlc.length; i++) {
+    const b = ohlc[i];
+    if (!b || b.o == null || b.h == null || b.l == null || b.c == null) continue;
+    const range = b.h - b.l;
+    if (range <= 0) continue;
+    const body = Math.abs(b.c - b.o);
+    const upperWick = b.h - Math.max(b.o, b.c);
+    const lowerWick = Math.min(b.o, b.c) - b.l;
+    const isBull = b.c >= b.o;
+
+    // 3-bar Morning Star / Evening Star (highest priority)
+    if (i >= 2 && ohlc[i - 1] && ohlc[i - 2]) {
+      const b1 = ohlc[i - 2];
+      const b2 = ohlc[i - 1];
+      const r1 = b1.h - b1.l;
+      const r2 = b2.h - b2.l;
+      const body1 = Math.abs(b1.c - b1.o);
+      const body2 = Math.abs(b2.c - b2.o);
+      const mid1 = (b1.o + b1.c) / 2;
+
+      if (r1 > 0 && r2 > 0 && body1 > r1 * 0.45 && body2 <= r2 * 0.35) {
+        if (b1.c < b1.o && isBull && b.c > mid1 && body > range * 0.4) {
+          found.push({ index: i, name: "Morning Star", short: "★ MS", bias: "bullish" });
+          continue;
+        }
+        if (b1.c > b1.o && !isBull && b.c < mid1 && body > range * 0.4) {
+          found.push({ index: i, name: "Evening Star", short: "★ ES", bias: "bearish" });
+          continue;
+        }
+      }
+    }
+
+    // 2-bar Bullish / Bearish Engulfing
+    if (i >= 1 && ohlc[i - 1]) {
+      const prev = ohlc[i - 1];
+      const prevBody = Math.abs(prev.c - prev.o);
+      if (prevBody > 0 && body > prevBody * 1.05) {
+        if (prev.c < prev.o && isBull && b.o <= prev.c && b.c >= prev.o) {
+          found.push({ index: i, name: "Bullish Engulfing", short: "▲ BE", bias: "bullish" });
+          continue;
+        }
+        if (prev.c > prev.o && !isBull && b.o >= prev.c && b.c <= prev.o) {
+          found.push({ index: i, name: "Bearish Engulfing", short: "▼ SE", bias: "bearish" });
+          continue;
+        }
+      }
+    }
+
+    // Single-bar Hammer / Shooting Star / Doji
+    if (body <= range * 0.12) {
+      found.push({ index: i, name: "Doji", short: "◆ DJ", bias: "neutral" });
+    } else if (lowerWick >= body * 2.0 && upperWick <= body * 0.35) {
+      found.push({ index: i, name: "Hammer", short: "▲ HM", bias: "bullish" });
+    } else if (upperWick >= body * 2.0 && lowerWick <= body * 0.35) {
+      found.push({ index: i, name: "Shooting Star", short: "▼ SS", bias: "bearish" });
+    }
+  }
+  return found;
+}
+
+function createCandlestickPlugin(scope) {
+  return {
+    id: `candles_${scope}`,
+    beforeDatasetsDraw(chart) {
+      const st = chartToolsState[scope];
+      if (!st.indicators.candles) return;
+      const { ctx, chartArea, scales } = chart;
+      const ohlc = st.ohlc || [];
+      if (!chartArea || !scales.x || !scales.y || !ohlc.length) return;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(chartArea.left, chartArea.top, chartArea.right - chartArea.left, chartArea.bottom - chartArea.top);
+      ctx.clip();
+
+      const validCount = ohlc.filter(Boolean).length || 1;
+      const slotW = (chartArea.right - chartArea.left) / Math.max(validCount, 10);
+      const bodyW = Math.max(2, Math.min(12, Math.floor(slotW * 0.62)));
+
+      for (let i = 0; i < ohlc.length; i++) {
+        const b = ohlc[i];
+        if (!b) continue;
+        const x = scales.x.getPixelForValue(i);
+        const yO = scales.y.getPixelForValue(b.o);
+        const yC = scales.y.getPixelForValue(b.c);
+        const yH = scales.y.getPixelForValue(b.h);
+        const yL = scales.y.getPixelForValue(b.l);
+        const isUp = b.c >= b.o;
+        const col = isUp ? "#10b981" : "#ef4444";
+
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.moveTo(x, yH);
+        ctx.lineTo(x, yL);
+        ctx.stroke();
+
+        const top = Math.min(yO, yC);
+        const height = Math.max(1.5, Math.abs(yC - yO));
+        ctx.fillStyle = col;
+        ctx.fillRect(x - bodyW / 2, top, bodyW, height);
+      }
+
+      ctx.restore();
+    },
+    afterDatasetsDraw(chart) {
+      const st = chartToolsState[scope];
+      if (!st.indicators.patterns) {
+        st.patterns = [];
+        return;
+      }
+      const { ctx, chartArea, scales } = chart;
+      const ohlc = st.ohlc || [];
+      if (!chartArea || !scales.x || !scales.y || !ohlc.length) return;
+
+      const patterns = detectCandlestickPatterns(ohlc);
+      st.patterns = patterns;
+      if (!patterns.length) return;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(chartArea.left, chartArea.top, chartArea.right - chartArea.left, chartArea.bottom - chartArea.top);
+      ctx.clip();
+
+      ctx.font = "700 9.5px 'JetBrains Mono', monospace";
+      let lastDrawnX = -999;
+      patterns.forEach((p) => {
+        const b = ohlc[p.index];
+        if (!b) return;
+        const x = scales.x.getPixelForValue(p.index);
+        if (x - lastDrawnX < 28) return; // avoid label crowding
+        lastDrawnX = x;
+
+        const isBear = p.bias === "bearish";
+        const isBull = p.bias === "bullish";
+        const bg = isBull ? "#059669" : isBear ? "#dc2626" : "#64748b";
+        const yAnchor = isBear
+          ? Math.max(chartArea.top + 18, scales.y.getPixelForValue(b.h) - 16)
+          : Math.min(chartArea.bottom - 18, scales.y.getPixelForValue(b.l) + 14);
+
+        const tw = ctx.measureText(p.short).width + 8;
+        const bx = Math.min(Math.max(x - tw / 2, chartArea.left + 2), chartArea.right - tw - 2);
+        const by = yAnchor - 8;
+
+        ctx.fillStyle = bg;
+        ctx.fillRect(bx, by, tw, 15);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(p.short, bx + 4, by + 11);
+      });
+
+      const latest = patterns[patterns.length - 1];
+      const hintEl = document.getElementById(scope === "equity" ? "equityToolHint" : "cryptoToolHint");
+      if (hintEl && latest && st.activeTool === "pointer") {
+        const dt = chart.data.labels[latest.index] || "";
+        hintEl.textContent = `Pattern detected: ${latest.name} (${latest.bias}) on ${dt} • ${patterns.length} total in view.`;
+      }
+
+      ctx.restore();
+    },
+  };
+}
 
 function computeVWAP(prices, volumes, period = 20) {
   const res = new Array(prices.length).fill(null);

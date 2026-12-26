@@ -325,6 +325,9 @@ def predict_crypto(query: str, days: int = 7) -> Optional[Dict[str, Any]]:
             s50 = sma50_series.loc[idx]
             history.append({
                 "date": dt_str,
+                "open": round(safe_float(row["Open"], last_price), precision),
+                "high": round(safe_float(row["High"], last_price), precision),
+                "low": round(safe_float(row["Low"], last_price), precision),
                 "close": round(safe_float(row["Close"], last_price), precision),
                 "sma20": round(float(s20), precision) if pd.notna(s20) and np.isfinite(s20) else None,
                 "sma50": round(float(s50), precision) if pd.notna(s50) and np.isfinite(s50) else None,
