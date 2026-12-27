@@ -375,6 +375,21 @@
 
                 <!-- Controls & Legend -->
                 <div style="display: flex; align-items: center; gap: 14px; flex-wrap: wrap;">
+                  <select id="equityIntervalSelect" class="interval-select" title="Candle Interval (1s/2s live ticks, 1m-4h intraday, 1D/1W)">
+                    <option value="1s">1s (Live)</option>
+                    <option value="2s">2s (Live)</option>
+                    <option value="1m">1m</option>
+                    <option value="2m">2m</option>
+                    <option value="5m">5m</option>
+                    <option value="15m">15m</option>
+                    <option value="30m">30m</option>
+                    <option value="1h">1h</option>
+                    <option value="2h">2h</option>
+                    <option value="4h">4h</option>
+                    <option value="1d" selected>1D</option>
+                    <option value="1wk">1W</option>
+                  </select>
+
                   <div class="timeframe-pill-group">
                     <button type="button" class="timeframe-btn" data-tf="1M">1M</button>
                     <button type="button" class="timeframe-btn" data-tf="3M">3M</button>
@@ -946,7 +961,22 @@
               <h3 class="card-title">Crypto Price History & Multi-Day Forecast</h3>
               <p class="card-subtitle">180-day close trajectory, SMA 20/50, volume, and 95% confidence corridor</p>
             </div>
-            <div class="chart-legend-strip">
+            <div style="display: flex; align-items: center; gap: 14px; flex-wrap: wrap;">
+              <select id="cryptoIntervalSelect" class="interval-select" title="Candle Interval (1s/2s live ticks, 1m-4h intraday, 1D/1W)">
+                <option value="1s">1s (Live)</option>
+                <option value="2s">2s (Live)</option>
+                <option value="1m">1m</option>
+                <option value="2m">2m</option>
+                <option value="5m">5m</option>
+                <option value="15m">15m</option>
+                <option value="30m">30m</option>
+                <option value="1h">1h</option>
+                <option value="2h">2h</option>
+                <option value="4h">4h</option>
+                <option value="1d" selected>1D</option>
+                <option value="1wk">1W</option>
+              </select>
+              <div class="chart-legend-strip">
               <div class="legend-item">
                 <span class="legend-line close"></span>
                 <span>Close</span>
@@ -963,6 +993,7 @@
                 <span class="legend-dot target"></span>
                 <span>95% Band</span>
               </div>
+            </div>
             </div>
           </div>
 

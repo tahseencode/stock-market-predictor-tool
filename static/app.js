@@ -10,6 +10,8 @@ let backtestChartInstance = null;
 let cryptoBacktestChartInstance = null;
 let fullChartData = null;
 let currentTimeframe = "6M";
+let currentInterval = { equity: "1d", crypto: "1d" };
+let liveTickTimers = { equity: null, crypto: null };
 let stockRequestSeq = 0;
 let cryptoRequestSeq = 0;
 let lastStockQuery = { query: "Reliance", market: "in" };
@@ -243,11 +245,26 @@ function setupEventListeners() {
       document.querySelectorAll(".timeframe-btn").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
       currentTimeframe = btn.getAttribute("data-tf");
-      if (fullChartData && activeStockData) {
+      stopLiveTicks("equity");
+      currentInterval.equity = "1d";
+      const eqSel = document.getElementById("equityIntervalSelect");
+      if (eqSel) eqSel.value = "1d";
+      if (activeStockData && activeStockData.chart_data) {
+        fullChartData = activeStockData.chart_data;
         renderFilteredChart(fullChartData, activeStockData.currency_sym || "$", currentTimeframe);
       }
     });
   });
+
+  // Candle interval selectors (1s, 2s, 1m, 2m, 5m, 15m, 30m, 1h, 2h, 4h, 1d, 1wk)
+  const eqIntervalSel = document.getElementById("equityIntervalSelect");
+  if (eqIntervalSel) {
+    eqIntervalSel.addEventListener("change", () => switchChartInterval("equity", eqIntervalSel.value));
+  }
+  const crIntervalSel = document.getElementById("cryptoIntervalSelect");
+  if (crIntervalSel) {
+    crIntervalSel.addEventListener("change", () => switchChartInterval("crypto", crIntervalSel.value));
+  }
 
   // Autocomplete debounced input
   let debounceTimeout = null;
@@ -369,6 +386,10 @@ function setClientCache(key, data) {
  * Core Stock Analysis API Call (with stale-while-revalidate localStorage cache)
  */
 async function analyzeStock(query, market = null) {
+  stopLiveTicks("equity");
+  currentInterval.equity = "1d";
+  const eqSelReset = document.getElementById("equityIntervalSelect");
+  if (eqSelReset) eqSelReset.value = "1d";
   lastStockQuery = { query, market };
   const reqId = ++stockRequestSeq;
   const cacheKey = `stock:${(query || "").trim().toUpperCase()}:${(market || "auto").toUpperCase()}`;
@@ -675,6 +696,161 @@ function renderStockData(data) {
   }
 
   updateSaveWatchlistBtn();
+}
+
+function stopLiveTicks(scope) {
+  if (liveTickTimers[scope]) {
+    clearInterval(liveTickTimers[scope]);
+    liveTickTimers[scope] = null;
+  }
+}
+
+async function switchChartInterval(scope, interval) {
+  stopLiveTicks(scope);
+  currentInterval[scope] = interval;
+  const hintEl = document.getElementById(scope === "equity" ? "equityToolHint" : "cryptoToolHint");
+
+  if (scope === "equity") {
+    if (!activeStockData) return;
+    const cs = activeStockData.currency_sym || "$";
+    if (interval === "1d") {
+      fullChartData = activeStockData.chart_data;
+      renderFilteredChart(fullChartData, cs, currentTimeframe);
+      if (hintEl) hintEl.textContent = "Switched to 1D daily chart.";
+      return;
+    }
+    if (interval === "1s" || interval === "2s") {
+      startLiveTickStream("equity", activeStockData.ticker, interval === "1s" ? 1000 : 2000, cs);
+      return;
+    }
+    if (hintEl) hintEl.textContent = `Loading ${interval} candles for ${activeStockData.ticker}...`;
+    try {
+      const res = await fetch(`/api/ohlc?ticker=${encodeURIComponent(activeStockData.ticker)}&interval=${encodeURIComponent(interval)}`);
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.detail || `No ${interval} data`);
+      fullChartData = {
+        dates: data.dates,
+        opens: data.opens,
+        highs: data.highs,
+        lows: data.lows,
+        prices: data.prices,
+        sma20: data.sma20,
+        sma50: data.sma50,
+        volume: data.volume,
+        next_date: "Next",
+        predicted_price: null,
+      };
+      renderFilteredChart(fullChartData, cs, "ALL");
+      if (hintEl) hintEl.textContent = `Showing ${data.dates.length} bars (${interval} interval).`;
+    } catch (err) {
+      if (hintEl) hintEl.textContent = err.message || `Failed to load ${interval} candles.`;
+    }
+    return;
+  }
+
+  // Crypto scope
+  if (!activeCryptoData) return;
+  if (interval === "1d") {
+    renderCryptoChart(activeCryptoData);
+    if (hintEl) hintEl.textContent = "Switched to 1D daily crypto chart.";
+    return;
+  }
+  if (interval === "1s" || interval === "2s") {
+    startLiveTickStream("crypto", activeCryptoData.symbol, interval === "1s" ? 1000 : 2000, "$");
+    return;
+  }
+  if (hintEl) hintEl.textContent = `Loading ${interval} candles for ${activeCryptoData.symbol}...`;
+  try {
+    const res = await fetch(`/api/ohlc?ticker=${encodeURIComponent(activeCryptoData.symbol)}&interval=${encodeURIComponent(interval)}`);
+    const data = await res.json();
+    if (!res.ok || !data.success) throw new Error(data.detail || `No ${interval} data`);
+    const syntheticCrypto = {
+      ...activeCryptoData,
+      history: data.dates.map((dt, idx) => ({
+        date: dt,
+        open: data.opens[idx],
+        high: data.highs[idx],
+        low: data.lows[idx],
+        close: data.prices[idx],
+        sma20: data.sma20[idx],
+        sma50: data.sma50[idx],
+        volume: data.volume[idx],
+      })),
+      forecast: [],
+    };
+    renderCryptoChart(syntheticCrypto);
+    if (hintEl) hintEl.textContent = `Showing ${data.dates.length} bars (${interval} interval).`;
+  } catch (err) {
+    if (hintEl) hintEl.textContent = err.message || `Failed to load ${interval} candles.`;
+  }
+}
+
+function startLiveTickStream(scope, ticker, ms, currencySym) {
+  stopLiveTicks(scope);
+  const hintEl = document.getElementById(scope === "equity" ? "equityToolHint" : "cryptoToolHint");
+  const basePrice = scope === "equity" ? activeStockData.current_price : activeCryptoData.last_price;
+  const nowStr = () => new Date().toTimeString().slice(0, 8);
+
+  const ticks = [{
+    date: nowStr(),
+    o: basePrice,
+    h: basePrice,
+    l: basePrice,
+    c: basePrice,
+  }];
+
+  const renderLive = () => {
+    const labels = ticks.map((t) => t.date);
+    const closes = ticks.map((t) => t.c);
+    const ohlc = ticks.map((t) => ({ o: t.o, h: t.h, l: t.l, c: t.c }));
+    chartToolsState[scope].ohlc = ohlc;
+    const emptyPad = new Array(ticks.length).fill(null);
+    if (scope === "equity") {
+      renderChart(labels, closes, emptyPad, emptyPad, emptyPad, emptyPad, currencySym);
+    } else {
+      renderCryptoChart({
+        ...activeCryptoData,
+        history: ticks.map((t) => ({ date: t.date, open: t.o, high: t.h, low: t.l, close: t.c, sma20: null, sma50: null, volume: 0 })),
+        forecast: [],
+      });
+    }
+  };
+
+  renderLive();
+  if (hintEl) hintEl.textContent = `Live ${ms / 1000}s tick stream started for ${ticker}...`;
+
+  let inFlight = false;
+  liveTickTimers[scope] = setInterval(async () => {
+    if (inFlight) return;
+    inFlight = true;
+    try {
+      const res = await fetch(`/api/tick?ticker=${encodeURIComponent(ticker)}`);
+      if (res.ok) {
+        const d = await res.json();
+        if (d && typeof d.price === "number") {
+          const prevC = ticks[ticks.length - 1].c;
+          const bar = {
+            date: nowStr(),
+            o: prevC,
+            h: Math.max(prevC, d.price),
+            l: Math.min(prevC, d.price),
+            c: d.price,
+          };
+          ticks.push(bar);
+          if (ticks.length > 60) ticks.shift();
+          renderLive();
+          if (hintEl) {
+            const fmt = scope === "crypto" ? formatCryptoPrice(d.price) : `${currencySym}${formatNumber(d.price)}`;
+            hintEl.textContent = `Live ${ms / 1000}s stream • ${ticker}: ${fmt} (${bar.date})`;
+          }
+        }
+      }
+    } catch (_) {
+      // Ignore transient tick errors
+    } finally {
+      inFlight = false;
+    }
+  }, ms);
 }
 
 /**
@@ -1132,6 +1308,10 @@ function setupCryptoListeners() {
 }
 
 async function analyzeCrypto(symbol, days = 7) {
+  stopLiveTicks("crypto");
+  currentInterval.crypto = "1d";
+  const crSelReset = document.getElementById("cryptoIntervalSelect");
+  if (crSelReset) crSelReset.value = "1d";
   lastCryptoQuery = { symbol, days };
   const reqId = ++cryptoRequestSeq;
   const cacheKey = `crypto:${(symbol || "").trim().toUpperCase()}:${days}`;

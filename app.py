@@ -618,6 +618,141 @@ def api_crypto(
         headers={"Cache-Control": "public, max-age=300, s-maxage=1800, stale-while-revalidate=3600"},
     )
 
+
+OHLC_INTERVAL_MAP = {
+    "1m": ("1d", "1m", None),
+    "2m": ("5d", "2m", None),
+    "5m": ("5d", "5m", None),
+    "15m": ("1mo", "15m", None),
+    "30m": ("1mo", "30m", None),
+    "1h": ("3mo", "60m", None),
+    "2h": ("6mo", "60m", "2h"),
+    "4h": ("1y", "60m", "4h"),
+    "1d": ("1y", "1d", None),
+    "1wk": ("5y", "1wk", None),
+}
+
+
+@app.get("/api/ohlc")
+def api_ohlc(
+    ticker: str = Query(..., min_length=1, max_length=24),
+    interval: str = Query("1m", description="Candle interval: 1m, 2m, 5m, 15m, 30m, 1h, 2h, 4h, 1d, 1wk"),
+):
+    """Fast OHLC + SMA20/SMA50 fetch for intraday and multi-timeframe chart switching."""
+    import re
+    import pandas as pd
+    import yfinance as yf
+    from ai import safe_float
+
+    clean_ticker = ticker.strip().upper()
+    if not re.match(r"^[A-Za-z0-9.^=\-_]{1,24}$", clean_ticker):
+        raise HTTPException(status_code=400, detail="Invalid ticker symbol.")
+
+    iv = interval.strip().lower()
+    if iv not in OHLC_INTERVAL_MAP:
+        raise HTTPException(status_code=400, detail=f"Unsupported interval '{interval}'.")
+
+    period, yf_iv, resample_rule = OHLC_INTERVAL_MAP[iv]
+    ttl = 300 if iv in ("1d", "1wk") else 20
+    cache_key = f"OHLC_{clean_ticker}_{iv}"
+
+    with _get_key_lock(cache_key):
+        now = time.time()
+        with cache_lock:
+            if cache_key in PREDICTION_CACHE:
+                ts, cached = PREDICTION_CACHE[cache_key]
+                if now - ts < ttl:
+                    return JSONResponse(content=cached, headers={"Cache-Control": f"public, max-age={ttl}"})
+
+        try:
+            hist = yf.Ticker(clean_ticker).history(period=period, interval=yf_iv)
+            if hist is None or hist.empty:
+                raise HTTPException(status_code=404, detail=f"No {iv} market data available for '{clean_ticker}' right now.")
+
+            if isinstance(hist.columns, pd.MultiIndex):
+                hist.columns = [c[0] for c in hist.columns]
+
+            if resample_rule:
+                hist = hist.resample(resample_rule).agg({
+                    "Open": "first",
+                    "High": "max",
+                    "Low": "min",
+                    "Close": "last",
+                    "Volume": "sum",
+                }).dropna(subset=["Open", "High", "Low", "Close"])
+
+            limit = 252 if iv == "1d" else 180
+            sma20_s = hist["Close"].rolling(20, min_periods=1).mean().tail(limit)
+            sma50_s = hist["Close"].rolling(50, min_periods=1).mean().tail(limit)
+            sl = hist.tail(limit)
+            last_close = safe_float(sl["Close"].iloc[-1], 1.0)
+            prec = 6 if last_close < 1 else 2
+            is_intraday = iv not in ("1d", "1wk")
+
+            dates = [
+                d.strftime("%Y-%m-%d %H:%M") if (is_intraday and hasattr(d, "strftime"))
+                else (d.strftime("%Y-%m-%d") if hasattr(d, "strftime") else str(d)[:16])
+                for d in sl.index
+            ]
+            payload = {
+                "success": True,
+                "ticker": clean_ticker,
+                "interval": iv,
+                "dates": dates,
+                "opens": [round(safe_float(v, last_close), prec) for v in sl["Open"]],
+                "highs": [round(safe_float(v, last_close), prec) for v in sl["High"]],
+                "lows": [round(safe_float(v, last_close), prec) for v in sl["Low"]],
+                "prices": [round(safe_float(v, last_close), prec) for v in sl["Close"]],
+                "sma20": [round(float(v), prec) if pd.notna(v) else None for v in sma20_s],
+                "sma50": [round(float(v), prec) if pd.notna(v) else None for v in sma50_s],
+                "volume": [int(safe_float(v, 0.0)) for v in sl["Volume"]],
+            }
+        except HTTPException:
+            raise
+        except Exception:
+            logger.exception("Failed to fetch %s OHLC for %s", iv, clean_ticker)
+            raise HTTPException(status_code=502, detail=f"Failed to load {iv} data for '{clean_ticker}'.")
+
+        with cache_lock:
+            PREDICTION_CACHE[cache_key] = (time.time(), payload)
+
+    return JSONResponse(content=payload, headers={"Cache-Control": f"public, max-age={ttl}"})
+
+
+@app.get("/api/tick")
+def api_tick(ticker: str = Query(..., min_length=1, max_length=24)):
+    """Lightweight latest-price tick endpoint for 1s / 2s live micro-candle streaming."""
+    import re
+    import yfinance as yf
+    from ai import safe_float
+
+    clean_ticker = ticker.strip().upper()
+    if not re.match(r"^[A-Za-z0-9.^=\-_]{1,24}$", clean_ticker):
+        raise HTTPException(status_code=400, detail="Invalid ticker symbol.")
+
+    try:
+        tk = yf.Ticker(clean_ticker)
+        price = None
+        if hasattr(tk, "fast_info") and tk.fast_info is not None:
+            price = tk.fast_info.get("lastPrice")
+        if price is None:
+            h = tk.history(period="1d", interval="1m")
+            if h is not None and not h.empty:
+                price = float(h["Close"].iloc[-1])
+        if price is None:
+            raise HTTPException(status_code=404, detail=f"No live quote for '{clean_ticker}'.")
+        px = safe_float(price, 0.0)
+        prec = 6 if px < 1 else 2
+        return JSONResponse(
+            content={"success": True, "ticker": clean_ticker, "price": round(px, prec), "ts": int(time.time() * 1000)},
+            headers={"Cache-Control": "no-store"},
+        )
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("Tick fetch failed for %s", clean_ticker)
+        raise HTTPException(status_code=502, detail=f"Live tick unavailable for '{clean_ticker}'.")
+
 @app.post("/api/chat")
 def api_chat(req: ChatRequest, request: Request):
     """
