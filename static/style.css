@@ -881,6 +881,103 @@ html, body {
   border-color: var(--purple-vibrant);
 }
 
+/* Paper Trading View */
+.paper-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+.paper-grid {
+  display: grid;
+  grid-template-columns: minmax(290px, 380px) 1fr;
+  gap: 18px;
+  align-items: start;
+}
+.paper-order-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.paper-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.paper-field label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.paper-quote-line {
+  font-size: 11.5px;
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+}
+.paper-side-toggle {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.paper-side-btn {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-elevated);
+  color: var(--text-secondary);
+  font-weight: 700;
+  font-size: 12px;
+  cursor: pointer;
+}
+.paper-side-btn.active.buy {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: #10b981;
+  color: #059669;
+}
+.paper-side-btn.active.sell {
+  background: rgba(239, 68, 68, 0.14);
+  border-color: #ef4444;
+  color: #dc2626;
+}
+.paper-quick-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.paper-quick-btn {
+  padding: 3px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-elevated);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-family: var(--font-mono);
+  cursor: pointer;
+}
+.paper-quick-btn:hover {
+  border-color: var(--purple-vibrant);
+  color: var(--text-primary);
+}
+.paper-feedback {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  font-weight: 600;
+}
+.paper-feedback.ok {
+  background: rgba(16, 185, 129, 0.12);
+  color: #059669;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+}
+.paper-feedback.err {
+  background: rgba(239, 68, 68, 0.12);
+  color: #dc2626;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+}
+@media (max-width: 960px) {
+  .paper-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .paper-grid { grid-template-columns: 1fr; }
+}
+
 .chart-legend-strip { display: flex; align-items: center; gap: 14px; font-size: 11px; font-weight: 500; color: var(--text-secondary); }
 .legend-item { display: flex; align-items: center; gap: 5px; }
 .legend-line { width: 12px; height: 2px; border-radius: 1px; }

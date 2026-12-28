@@ -122,6 +122,10 @@
           <i class="fa-brands fa-bitcoin"></i>
           <span>Crypto Charts</span>
         </button>
+        <button type="button" class="mode-btn" data-mode="paper">
+          <i class="fa-solid fa-wallet"></i>
+          <span>Paper Trade</span>
+        </button>
       </div>
 
       <!-- Market Status Badges & Theme Toggle -->
@@ -1105,6 +1109,157 @@
         </div>
 
       </div>
+    </div>
+
+    <!-- =================================================================
+         VIEW 3: PAPER TRADING SIMULATOR
+         ================================================================= -->
+    <div id="paperView" class="view-panel">
+
+      <!-- Portfolio Summary Header -->
+      <div class="card">
+        <div class="card-header-row" style="margin-bottom: 16px;">
+          <div class="card-title-group">
+            <h3 class="card-title">Virtual Paper Trading Portfolio</h3>
+            <p class="card-subtitle">Risk-free simulated execution using live market quotes (persisted locally)</p>
+          </div>
+          <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+            <button type="button" id="paperRefreshPricesBtn" class="tool-btn" title="Fetch live prices for all open positions">
+              <i class="fa-solid fa-rotate"></i><span>Refresh Prices</span>
+            </button>
+            <button type="button" id="paperResetBtn" class="tool-btn" title="Reset virtual account to $100,000">
+              <i class="fa-solid fa-arrow-rotate-left"></i><span>Reset ($100k)</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="paper-kpi-grid">
+          <div class="metric-tile">
+            <span class="metric-tile-label">Total Equity</span>
+            <span id="paperTotalEquity" class="metric-tile-value">$100,000.00</span>
+            <span class="metric-tile-sub">Cash + Open Positions</span>
+          </div>
+          <div class="metric-tile">
+            <span class="metric-tile-label">Available Cash</span>
+            <span id="paperCashBalance" class="metric-tile-value">$100,000.00</span>
+            <span class="metric-tile-sub">Buying Power</span>
+          </div>
+          <div class="metric-tile">
+            <span class="metric-tile-label">Unrealized P&amp;L</span>
+            <span id="paperUnrealizedPnl" class="metric-tile-value">$0.00</span>
+            <span id="paperUnrealizedPct" class="metric-tile-sub">0.00% on open positions</span>
+          </div>
+          <div class="metric-tile">
+            <span class="metric-tile-label">Realized P&amp;L</span>
+            <span id="paperRealizedPnl" class="metric-tile-value">$0.00</span>
+            <span id="paperTradeCount" class="metric-tile-sub">0 executed trades</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Order Ticket + Open Positions -->
+      <div class="paper-grid">
+        <div class="card">
+          <div class="card-title-group" style="margin-bottom: 14px;">
+            <h3 class="card-title">Place Paper Order</h3>
+            <p class="card-subtitle">Trade US/IN stocks or Crypto at live market price</p>
+          </div>
+
+          <form id="paperOrderForm" class="paper-order-form">
+            <div class="paper-field">
+              <label for="paperSymbolInput">Symbol / Ticker</label>
+              <div style="display: flex; gap: 8px;">
+                <input type="text" id="paperSymbolInput" class="search-input" style="padding-left: 12px;" placeholder="e.g. AAPL, RELIANCE.NS, BTC-USD" required>
+                <button type="button" id="paperFetchQuoteBtn" class="tool-btn" style="white-space: nowrap;">Quote</button>
+              </div>
+              <div id="paperQuoteDisplay" class="paper-quote-line">Enter a ticker and click Quote to fetch live price.</div>
+            </div>
+
+            <div class="paper-side-toggle">
+              <button type="button" class="paper-side-btn active buy" data-side="BUY">BUY / Long</button>
+              <button type="button" class="paper-side-btn sell" data-side="SELL">SELL / Close</button>
+            </div>
+
+            <div class="paper-field">
+              <label for="paperQtyInput">Quantity (Shares / Units)</label>
+              <input type="number" id="paperQtyInput" class="search-input" style="padding-left: 12px;" step="any" min="0.0001" value="1" required>
+              <div class="paper-quick-row">
+                <button type="button" class="paper-quick-btn" data-qty="1">1</button>
+                <button type="button" class="paper-quick-btn" data-qty="5">5</button>
+                <button type="button" class="paper-quick-btn" data-qty="10">10</button>
+                <button type="button" class="paper-quick-btn" data-pct="0.25">25% Cash</button>
+                <button type="button" class="paper-quick-btn" data-pct="0.5">50% Cash</button>
+              </div>
+            </div>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+              <div class="paper-field">
+                <label for="paperStopInput">Stop-Loss (Opt.)</label>
+                <input type="number" id="paperStopInput" class="search-input" style="padding-left: 12px;" step="any" min="0" placeholder="Optional">
+              </div>
+              <div class="paper-field">
+                <label for="paperTargetInput">Take-Profit (Opt.)</label>
+                <input type="number" id="paperTargetInput" class="search-input" style="padding-left: 12px;" step="any" min="0" placeholder="Optional">
+              </div>
+            </div>
+
+            <div id="paperOrderFeedback" class="paper-feedback" style="display: none;"></div>
+
+            <button type="submit" id="paperSubmitOrderBtn" class="search-btn" style="justify-content: center; width: 100%;">
+              <i class="fa-solid fa-bolt"></i>
+              <span>Execute Paper Order</span>
+            </button>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-title-group" style="margin-bottom: 14px;">
+            <h3 class="card-title">Open Positions</h3>
+            <p class="card-subtitle">Live mark-to-market holdings &amp; quick close</p>
+          </div>
+          <div class="crypto-table-wrap">
+            <table class="crypto-table">
+              <thead>
+                <tr>
+                  <th>Symbol</th>
+                  <th>Qty</th>
+                  <th>Avg Entry</th>
+                  <th>Live Price</th>
+                  <th>Market Value</th>
+                  <th>Unrealized P&amp;L</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="paperPositionsBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Executed Order History -->
+      <div class="card">
+        <div class="card-title-group" style="margin-bottom: 14px;">
+          <h3 class="card-title">Trade Ledger</h3>
+          <p class="card-subtitle">Recent simulated buy and sell executions</p>
+        </div>
+        <div class="crypto-table-wrap">
+          <table class="crypto-table">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Side</th>
+                <th>Symbol</th>
+                <th>Qty</th>
+                <th>Exec Price</th>
+                <th>Total</th>
+                <th>Realized P&amp;L</th>
+              </tr>
+            </thead>
+            <tbody id="paperOrdersBody"></tbody>
+          </table>
+        </div>
+      </div>
+
     </div>
 
     <!-- Institutional Market Reality Disclosure Footer -->

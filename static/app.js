@@ -106,6 +106,327 @@ const cryptoErrorMessage = document.getElementById("cryptoErrorMessage");
 const cryptoLoadingState = document.getElementById("cryptoLoadingState");
 const cryptoResults = document.getElementById("cryptoResults");
 
+/* ==========================================================================
+   Paper Trading Simulator (localStorage persisted + live /api/tick quotes)
+   ========================================================================== */
+
+const PAPER_STORAGE_KEY = "marketpulse_paper_portfolio_v1";
+const PAPER_INITIAL_CASH = 100000;
+let paperSide = "BUY";
+let paperLastQuotes = {};
+
+function loadPaperPortfolio() {
+  try {
+    const raw = localStorage.getItem(PAPER_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.cash === "number" && parsed.positions && Array.isArray(parsed.orders)) {
+        return parsed;
+      }
+    }
+  } catch (_) {}
+  return { cash: PAPER_INITIAL_CASH, realizedPnl: 0, positions: {}, orders: [] };
+}
+
+function savePaperPortfolio(state) {
+  try {
+    localStorage.setItem(PAPER_STORAGE_KEY, JSON.stringify(state));
+  } catch (_) {}
+}
+
+function formatPaperMoney(n) {
+  const num = Number(n) || 0;
+  const sign = num < 0 ? "-" : "";
+  return `${sign}$${Math.abs(num).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+async function fetchPaperQuote(symbol) {
+  const clean = (symbol || "").trim().toUpperCase();
+  if (!clean) return null;
+  if (activeStockData && activeStockData.ticker.toUpperCase() === clean) {
+    paperLastQuotes[clean] = activeStockData.current_price;
+    return activeStockData.current_price;
+  }
+  if (activeCryptoData && activeCryptoData.symbol.toUpperCase() === clean) {
+    paperLastQuotes[clean] = activeCryptoData.last_price;
+    return activeCryptoData.last_price;
+  }
+  const res = await fetch(`/api/tick?ticker=${encodeURIComponent(clean)}`);
+  if (!res.ok) return null;
+  const data = await res.json();
+  if (data && data.success && typeof data.price === "number") {
+    paperLastQuotes[clean] = data.price;
+    return data.price;
+  }
+  return null;
+}
+
+function setPaperFeedback(msg, isError = false) {
+  const el = document.getElementById("paperOrderFeedback");
+  if (!el) return;
+  el.textContent = msg;
+  el.className = `paper-feedback ${isError ? "err" : "ok"}`;
+  el.style.display = "block";
+}
+
+function renderPaperPortfolio() {
+  const state = loadPaperPortfolio();
+  const posKeys = Object.keys(state.positions);
+  let marketValue = 0;
+  let unrealizedTotal = 0;
+  let costBasisTotal = 0;
+
+  const posBody = document.getElementById("paperPositionsBody");
+  if (posBody) {
+    if (!posKeys.length) {
+      posBody.innerHTML = `<tr><td colspan="7" style="text-align:center; color: var(--text-muted); padding: 18px;">No open paper positions yet. Place a BUY order on the left to start.</td></tr>`;
+    } else {
+      posBody.innerHTML = posKeys.map((sym) => {
+        const pos = state.positions[sym];
+        const livePx = paperLastQuotes[sym] || pos.avgPrice;
+        const val = pos.qty * livePx;
+        const cost = pos.qty * pos.avgPrice;
+        const pnl = val - cost;
+        const pnlPct = cost > 0 ? (pnl / cost) * 100 : 0;
+        marketValue += val;
+        unrealizedTotal += pnl;
+        costBasisTotal += cost;
+        const pnlClass = pnl >= 0 ? "val-up" : "val-down";
+        const slTp = [pos.stop ? `SL:${pos.stop}` : "", pos.target ? `TP:${pos.target}` : ""].filter(Boolean).join(" ");
+        return `
+          <tr>
+            <td><strong>${escapeHtml(sym)}</strong>${slTp ? `<div style="font-size:10px;color:var(--text-muted);">${escapeHtml(slTp)}</div>` : ""}</td>
+            <td class="mono-num">${pos.qty}</td>
+            <td class="mono-num">${formatPaperMoney(pos.avgPrice)}</td>
+            <td class="mono-num">${formatPaperMoney(livePx)}</td>
+            <td class="mono-num">${formatPaperMoney(val)}</td>
+            <td class="mono-num ${pnlClass}">${pnl >= 0 ? "+" : ""}${formatPaperMoney(pnl)} (${pnlPct >= 0 ? "+" : ""}${pnlPct.toFixed(2)}%)</td>
+            <td><button type="button" class="tool-btn paper-close-btn" data-close-sym="${escapeHtml(sym)}">Close</button></td>
+          </tr>
+        `;
+      }).join("");
+
+      posBody.querySelectorAll(".paper-close-btn").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const sym = btn.getAttribute("data-close-sym");
+          const st = loadPaperPortfolio();
+          if (!st.positions[sym]) return;
+          await executePaperOrder(sym, "SELL", st.positions[sym].qty, null, null);
+        });
+      });
+    }
+  }
+
+  const ordersBody = document.getElementById("paperOrdersBody");
+  if (ordersBody) {
+    if (!state.orders.length) {
+      ordersBody.innerHTML = `<tr><td colspan="7" style="text-align:center; color: var(--text-muted); padding: 18px;">No executed paper trades yet.</td></tr>`;
+    } else {
+      ordersBody.innerHTML = state.orders.slice(0, 30).map((o) => {
+        const sideCol = o.side === "BUY" ? "val-up" : "val-down";
+        const pnlStr = o.realizedPnl === null || o.realizedPnl === undefined
+          ? "--"
+          : `${o.realizedPnl >= 0 ? "+" : ""}${formatPaperMoney(o.realizedPnl)}`;
+        return `
+          <tr>
+            <td class="mono-num" style="font-size:11px;">${escapeHtml(o.time)}</td>
+            <td><strong class="${sideCol}">${escapeHtml(o.side)}</strong></td>
+            <td><strong>${escapeHtml(o.symbol)}</strong></td>
+            <td class="mono-num">${o.qty}</td>
+            <td class="mono-num">${formatPaperMoney(o.price)}</td>
+            <td class="mono-num">${formatPaperMoney(o.total)}</td>
+            <td class="mono-num ${o.realizedPnl > 0 ? "val-up" : o.realizedPnl < 0 ? "val-down" : ""}">${pnlStr}</td>
+          </tr>
+        `;
+      }).join("");
+    }
+  }
+
+  const totalEquity = state.cash + marketValue;
+  const unrPct = costBasisTotal > 0 ? (unrealizedTotal / costBasisTotal) * 100 : 0;
+
+  const eqEl = document.getElementById("paperTotalEquity");
+  const cashEl = document.getElementById("paperCashBalance");
+  const unrEl = document.getElementById("paperUnrealizedPnl");
+  const unrPctEl = document.getElementById("paperUnrealizedPct");
+  const realEl = document.getElementById("paperRealizedPnl");
+  const cntEl = document.getElementById("paperTradeCount");
+
+  if (eqEl) eqEl.textContent = formatPaperMoney(totalEquity);
+  if (cashEl) cashEl.textContent = formatPaperMoney(state.cash);
+  if (unrEl) {
+    unrEl.textContent = `${unrealizedTotal >= 0 ? "+" : ""}${formatPaperMoney(unrealizedTotal)}`;
+    unrEl.className = `metric-tile-value ${unrealizedTotal >= 0 ? "val-up" : "val-down"}`;
+  }
+  if (unrPctEl) unrPctEl.textContent = `${unrPct >= 0 ? "+" : ""}${unrPct.toFixed(2)}% on open positions`;
+  if (realEl) {
+    realEl.textContent = `${state.realizedPnl >= 0 ? "+" : ""}${formatPaperMoney(state.realizedPnl)}`;
+    realEl.className = `metric-tile-value ${state.realizedPnl >= 0 ? "val-up" : "val-down"}`;
+  }
+  if (cntEl) cntEl.textContent = `${state.orders.length} executed trades`;
+}
+
+async function executePaperOrder(symbol, side, qty, stopLoss, takeProfit) {
+  const sym = (symbol || "").trim().toUpperCase();
+  const q = Number(qty);
+  if (!sym || isNaN(q) || q <= 0) {
+    setPaperFeedback("Enter a valid symbol and positive quantity.", true);
+    return;
+  }
+
+  const quoteEl = document.getElementById("paperQuoteDisplay");
+  if (quoteEl) quoteEl.textContent = `Fetching live quote for ${sym}...`;
+  const price = await fetchPaperQuote(sym);
+  if (!price || price <= 0) {
+    setPaperFeedback(`Could not fetch a live quote for "${sym}". Try AAPL, RELIANCE.NS, or BTC-USD.`, true);
+    return;
+  }
+  if (quoteEl) quoteEl.textContent = `Live Quote (${sym}): ${formatPaperMoney(price)}`;
+
+  const state = loadPaperPortfolio();
+  const total = q * price;
+  const nowStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+
+  if (side === "BUY") {
+    if (total > state.cash) {
+      setPaperFeedback(`Insufficient cash: need ${formatPaperMoney(total)}, have ${formatPaperMoney(state.cash)}.`, true);
+      return;
+    }
+    state.cash -= total;
+    const prev = state.positions[sym];
+    if (prev) {
+      const newQty = Number((prev.qty + q).toFixed(6));
+      const newAvg = ((prev.qty * prev.avgPrice) + total) / newQty;
+      state.positions[sym] = {
+        qty: newQty,
+        avgPrice: newAvg,
+        stop: stopLoss || prev.stop || null,
+        target: takeProfit || prev.target || null,
+      };
+    } else {
+      state.positions[sym] = {
+        qty: Number(q.toFixed(6)),
+        avgPrice: price,
+        stop: stopLoss || null,
+        target: takeProfit || null,
+      };
+    }
+    state.orders.unshift({ time: nowStr, side: "BUY", symbol: sym, qty: q, price, total, realizedPnl: null });
+    savePaperPortfolio(state);
+    renderPaperPortfolio();
+    setPaperFeedback(`Bought ${q} ${sym} @ ${formatPaperMoney(price)} (${formatPaperMoney(total)}).`);
+    return;
+  }
+
+  // SELL
+  const pos = state.positions[sym];
+  if (!pos || pos.qty < q - 1e-8) {
+    setPaperFeedback(`Cannot sell ${q} ${sym}: you hold ${pos ? pos.qty : 0}.`, true);
+    return;
+  }
+  const realized = (price - pos.avgPrice) * q;
+  state.cash += total;
+  state.realizedPnl += realized;
+  const rem = Number((pos.qty - q).toFixed(6));
+  if (rem <= 1e-6) {
+    delete state.positions[sym];
+  } else {
+    state.positions[sym].qty = rem;
+  }
+  state.orders.unshift({ time: nowStr, side: "SELL", symbol: sym, qty: q, price, total, realizedPnl: realized });
+  savePaperPortfolio(state);
+  renderPaperPortfolio();
+  setPaperFeedback(`Sold ${q} ${sym} @ ${formatPaperMoney(price)} • Realized P&L: ${realized >= 0 ? "+" : ""}${formatPaperMoney(realized)}.`);
+}
+
+function setupPaperTrading() {
+  const form = document.getElementById("paperOrderForm");
+  if (!form) return;
+
+  const symInput = document.getElementById("paperSymbolInput");
+  const qtyInput = document.getElementById("paperQtyInput");
+  const quoteBtn = document.getElementById("paperFetchQuoteBtn");
+  const quoteEl = document.getElementById("paperQuoteDisplay");
+  const refreshBtn = document.getElementById("paperRefreshPricesBtn");
+  const resetBtn = document.getElementById("paperResetBtn");
+
+  document.querySelectorAll(".paper-side-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".paper-side-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      paperSide = btn.getAttribute("data-side") || "BUY";
+    });
+  });
+
+  if (quoteBtn) {
+    quoteBtn.addEventListener("click", async () => {
+      const sym = symInput.value.trim().toUpperCase();
+      if (!sym) return;
+      quoteEl.textContent = `Fetching live quote for ${sym}...`;
+      const px = await fetchPaperQuote(sym);
+      quoteEl.textContent = px ? `Live Quote (${sym}): ${formatPaperMoney(px)}` : `Quote unavailable for "${sym}".`;
+    });
+  }
+
+  document.querySelectorAll(".paper-quick-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const fixedQty = btn.getAttribute("data-qty");
+      const pct = btn.getAttribute("data-pct");
+      if (fixedQty) {
+        qtyInput.value = fixedQty;
+        return;
+      }
+      if (pct) {
+        const sym = symInput.value.trim().toUpperCase();
+        const px = paperLastQuotes[sym] || (await fetchPaperQuote(sym));
+        if (px && px > 0) {
+          const st = loadPaperPortfolio();
+          const alloc = st.cash * Number(pct);
+          const calcQty = alloc / px;
+          qtyInput.value = calcQty >= 1 ? Math.floor(calcQty) : Number(calcQty.toFixed(4));
+          quoteEl.textContent = `Live Quote (${sym}): ${formatPaperMoney(px)}`;
+        }
+      }
+    });
+  });
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const stopVal = Number(document.getElementById("paperStopInput")?.value);
+    const targetVal = Number(document.getElementById("paperTargetInput")?.value);
+    await executePaperOrder(
+      symInput.value,
+      paperSide,
+      qtyInput.value,
+      stopVal > 0 ? stopVal : null,
+      targetVal > 0 ? targetVal : null
+    );
+  });
+
+  if (refreshBtn) {
+    refreshBtn.addEventListener("click", async () => {
+      const state = loadPaperPortfolio();
+      const syms = Object.keys(state.positions);
+      if (!syms.length) return;
+      refreshBtn.disabled = true;
+      await Promise.all(syms.map((s) => fetchPaperQuote(s)));
+      refreshBtn.disabled = false;
+      renderPaperPortfolio();
+    });
+  }
+
+  if (resetBtn) {
+    resetBtn.addEventListener("click", () => {
+      if (!window.confirm("Reset your paper trading account to $100,000 and clear all positions?")) return;
+      savePaperPortfolio({ cash: PAPER_INITIAL_CASH, realizedPnl: 0, positions: {}, orders: [] });
+      renderPaperPortfolio();
+      setPaperFeedback("Paper trading account reset to $100,000.00.");
+    });
+  }
+
+  renderPaperPortfolio();
+}
+
 /**
  * Initialize Application
  */
@@ -118,6 +439,7 @@ document.addEventListener("DOMContentLoaded", () => {
   setupCryptoListeners();
   setupWatchlistStorage();
   setupChartTools();
+  setupPaperTrading();
   setupTabNavigation();
   setupKeyboardShortcuts();
 
@@ -1254,6 +1576,7 @@ function setupModeSwitcher() {
   const modeBtns = document.querySelectorAll(".mode-btn");
   const equitiesView = document.getElementById("equitiesView");
   const cryptoView = document.getElementById("cryptoView");
+  const paperView = document.getElementById("paperView");
 
   modeBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -1261,9 +1584,11 @@ function setupModeSwitcher() {
       btn.classList.add("active");
 
       const mode = btn.getAttribute("data-mode");
+      equitiesView.classList.toggle("active", mode === "equities");
+      cryptoView.classList.toggle("active", mode === "crypto");
+      if (paperView) paperView.classList.toggle("active", mode === "paper");
+
       if (mode === "crypto") {
-        equitiesView.classList.remove("active");
-        cryptoView.classList.add("active");
         if (!cryptoLoadedOnce) {
           cryptoLoadedOnce = true;
           analyzeCrypto(cryptoInput.value.trim() || "BTC", cryptoDays.value);
@@ -1271,12 +1596,17 @@ function setupModeSwitcher() {
           if (cryptoChartInstance) cryptoChartInstance.resize();
           if (cryptoBacktestChartInstance) cryptoBacktestChartInstance.resize();
         }
-      } else {
-        cryptoView.classList.remove("active");
-        equitiesView.classList.add("active");
+      } else if (mode === "equities") {
         if (priceChartInstance) {
           priceChartInstance.resize();
         }
+      } else if (mode === "paper") {
+        const symInput = document.getElementById("paperSymbolInput");
+        if (symInput && !symInput.value.trim()) {
+          const defaultSym = (activeStockData && activeStockData.ticker) || (activeCryptoData && activeCryptoData.symbol) || "AAPL";
+          symInput.value = defaultSym;
+        }
+        renderPaperPortfolio();
       }
     });
   });
