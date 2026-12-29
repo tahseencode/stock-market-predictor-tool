@@ -3084,7 +3084,147 @@ function setupChartTools() {
     });
   });
 
-  // Undo / Clear / Export buttons
+  const fitYToVisible = (scope, ch, minIdx, maxIdx) => {
+    if (!ch || !ch.options || !ch.options.scales || !ch.options.scales.y) return;
+    if (minIdx <= 0 && maxIdx >= ch.data.labels.length - 1) {
+      delete ch.options.scales.y.min;
+      delete ch.options.scales.y.max;
+      return;
+    }
+    const ohlc = chartToolsState[scope].ohlc || [];
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let i = Math.max(0, Math.floor(minIdx)); i <= Math.min(ch.data.labels.length - 1, Math.ceil(maxIdx)); i++) {
+      const b = ohlc[i];
+      if (b && b.l != null && b.h != null) {
+        if (b.l < lo) lo = b.l;
+        if (b.h > hi) hi = b.h;
+      } else {
+        const v = ch.data.datasets[0]?.data[i];
+        if (typeof v === "number" && !isNaN(v)) {
+          if (v < lo) lo = v;
+          if (v > hi) hi = v;
+        }
+      }
+    }
+    if (isFinite(lo) && isFinite(hi) && hi >= lo) {
+      const pad = Math.max((hi - lo) * 0.06, hi * 0.005);
+      ch.options.scales.y.min = lo - pad;
+      ch.options.scales.y.max = hi + pad;
+    }
+  };
+
+  const applyZoomWindow = (scope, newMin, newMax, autoFitY = true) => {
+    const ch = getChartObj(scope);
+    if (!ch || !ch.data || !ch.data.labels.length) return;
+    const total = ch.data.labels.length;
+    const minSpan = Math.min(10, total - 1);
+    let minI = Math.round(newMin);
+    let maxI = Math.round(newMax);
+    if (maxI - minI < minSpan) {
+      const mid = (minI + maxI) / 2;
+      minI = Math.round(mid - minSpan / 2);
+      maxI = minI + minSpan;
+    }
+    if (minI < 0) {
+      maxI = Math.min(total - 1, maxI - minI);
+      minI = 0;
+    }
+    if (maxI > total - 1) {
+      minI = Math.max(0, minI - (maxI - (total - 1)));
+      maxI = total - 1;
+    }
+    if (minI <= 0 && maxI >= total - 1) {
+      delete ch.options.scales.x.min;
+      delete ch.options.scales.x.max;
+    } else {
+      ch.options.scales.x.min = minI;
+      ch.options.scales.x.max = maxI;
+    }
+    if (autoFitY) fitYToVisible(scope, ch, minI, maxI);
+    ch.update("none");
+  };
+
+  const zoomByFactor = (scope, factor, anchorRatio = 0.5) => {
+    const ch = getChartObj(scope);
+    if (!ch || !ch.data || !ch.data.labels.length) return;
+    const total = ch.data.labels.length;
+    const curMin = typeof ch.options.scales.x.min === "number" ? ch.options.scales.x.min : 0;
+    const curMax = typeof ch.options.scales.x.max === "number" ? ch.options.scales.x.max : total - 1;
+    const span = Math.max(1, curMax - curMin);
+    const nextSpan = Math.max(Math.min(10, total - 1), Math.min(total - 1, span * factor));
+    const anchor = curMin + span * anchorRatio;
+    const newMin = anchor - nextSpan * anchorRatio;
+    applyZoomWindow(scope, newMin, newMin + nextSpan, true);
+  };
+
+  const resetZoom = (scope) => {
+    const ch = getChartObj(scope);
+    if (!ch || !ch.options || !ch.options.scales) return;
+    delete ch.options.scales.x.min;
+    delete ch.options.scales.x.max;
+    delete ch.options.scales.y.min;
+    delete ch.options.scales.y.max;
+    ch.update("none");
+    setHint(scope, "Zoom and price scale reset.");
+  };
+
+  const toggleExpandChart = (scope, forceClose = false) => {
+    const container = document.querySelector(`.chart-container[data-scope="${scope}"]`);
+    const card = container ? container.closest(".card") : null;
+    if (!card) return;
+    const shouldExpand = forceClose ? false : !card.classList.contains("chart-card-expanded");
+    card.classList.toggle("chart-card-expanded", shouldExpand);
+    const btn = document.querySelector(`.draw-action-btn[data-scope="${scope}"][data-action="expand"]`);
+    if (btn) {
+      btn.innerHTML = shouldExpand
+        ? `<i class="fa-solid fa-compress"></i><span>Collapse</span>`
+        : `<i class="fa-solid fa-expand"></i><span>Expand</span>`;
+    }
+    const ch = getChartObj(scope);
+    if (ch) setTimeout(() => ch.resize(), 40);
+  };
+
+  // Vertical stretch handle under each chart
+  document.querySelectorAll(".chart-resize-handle").forEach((handle) => {
+    const scope = handle.getAttribute("data-scope");
+    const container = handle.closest(".chart-container");
+    if (!container) return;
+
+    const startStretch = (startY) => {
+      const startH = container.getBoundingClientRect().height;
+      const onMove = (clientY) => {
+        const nextH = Math.max(240, Math.min(window.innerHeight * 0.85, startH + (clientY - startY)));
+        container.style.height = `${Math.round(nextH)}px`;
+        const ch = getChartObj(scope);
+        if (ch) ch.resize();
+      };
+      const onMouseMove = (ev) => onMove(ev.clientY);
+      const onTouchMove = (ev) => {
+        if (ev.touches && ev.touches[0]) onMove(ev.touches[0].clientY);
+      };
+      const onUp = () => {
+        document.removeEventListener("mousemove", onMouseMove);
+        document.removeEventListener("mouseup", onUp);
+        document.removeEventListener("touchmove", onTouchMove);
+        document.removeEventListener("touchend", onUp);
+      };
+      document.addEventListener("mousemove", onMouseMove);
+      document.addEventListener("mouseup", onUp);
+      document.addEventListener("touchmove", onTouchMove, { passive: true });
+      document.addEventListener("touchend", onUp);
+    };
+
+    handle.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      startStretch(e.clientY);
+    });
+    handle.addEventListener("touchstart", (e) => {
+      if (e.touches && e.touches[0]) startStretch(e.touches[0].clientY);
+    }, { passive: true });
+  });
+
+  // Undo / Clear / Export / Zoom / Expand buttons
   document.querySelectorAll(".draw-action-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       const scope = btn.getAttribute("data-scope");
@@ -3108,6 +3248,14 @@ function setupChartTools() {
           link.click();
           setHint(scope, `Exported ${ticker} chart PNG.`);
         }
+      } else if (action === "zoom-in") {
+        zoomByFactor(scope, 0.72, 0.75);
+      } else if (action === "zoom-out") {
+        zoomByFactor(scope, 1.38, 0.75);
+      } else if (action === "zoom-reset") {
+        resetZoom(scope);
+      } else if (action === "expand") {
+        toggleExpandChart(scope);
       }
     });
   });
@@ -3144,6 +3292,74 @@ function setupChartTools() {
       const price = ch.scales.y.getValueForPixel(y);
       return { date: ch.data.labels[idx], price };
     };
+
+    canvas.addEventListener("wheel", (e) => {
+      const ch = getChartObj(scope);
+      if (!ch || !ch.chartArea) return;
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const { left, right } = ch.chartArea;
+      const ratio = Math.max(0, Math.min(1, (x - left) / Math.max(1, right - left)));
+      zoomByFactor(scope, e.deltaY < 0 ? 0.8 : 1.25, ratio);
+    }, { passive: false });
+
+    canvas.addEventListener("dblclick", () => {
+      if (chartToolsState[scope].activeTool === "pointer") {
+        resetZoom(scope);
+      }
+    });
+
+    let dragState = null;
+    canvas.addEventListener("mousedown", (e) => {
+      if (e.button !== 0 || chartToolsState[scope].activeTool !== "pointer") return;
+      const ch = getChartObj(scope);
+      if (!ch || !ch.chartArea || !ch.data.labels.length) return;
+      const rect = canvas.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const total = ch.data.labels.length;
+
+      if (x > ch.chartArea.right) {
+        dragState = {
+          mode: "ystretch",
+          startY: e.clientY,
+          yMin: ch.scales.y.min,
+          yMax: ch.scales.y.max,
+        };
+      } else if (x >= ch.chartArea.left) {
+        const curMin = typeof ch.options.scales.x.min === "number" ? ch.options.scales.x.min : 0;
+        const curMax = typeof ch.options.scales.x.max === "number" ? ch.options.scales.x.max : total - 1;
+        dragState = {
+          mode: "pan",
+          startX: e.clientX,
+          curMin,
+          curMax,
+          plotWidth: Math.max(1, ch.chartArea.right - ch.chartArea.left),
+        };
+      }
+    });
+
+    window.addEventListener("mousemove", (e) => {
+      if (!dragState) return;
+      const ch = getChartObj(scope);
+      if (!ch) return;
+      if (dragState.mode === "pan") {
+        const span = dragState.curMax - dragState.curMin;
+        const dxBars = ((e.clientX - dragState.startX) / dragState.plotWidth) * span;
+        applyZoomWindow(scope, dragState.curMin - dxBars, dragState.curMax - dxBars, true);
+      } else if (dragState.mode === "ystretch") {
+        const mid = (dragState.yMin + dragState.yMax) / 2;
+        const half = (dragState.yMax - dragState.yMin) / 2;
+        const scale = Math.max(0.25, Math.min(4, 1 + (e.clientY - dragState.startY) * 0.006));
+        ch.options.scales.y.min = mid - half * scale;
+        ch.options.scales.y.max = mid + half * scale;
+        ch.update("none");
+      }
+    });
+
+    window.addEventListener("mouseup", () => {
+      dragState = null;
+    });
 
     canvas.addEventListener("mousemove", (e) => {
       const st = chartToolsState[scope];
@@ -3230,6 +3446,7 @@ function setupChartTools() {
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
     ["equity", "crypto"].forEach((scope) => {
+      toggleExpandChart(scope, true);
       const st = chartToolsState[scope];
       if (st.pendingPoint) {
         st.pendingPoint = null;

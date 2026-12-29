@@ -768,8 +768,56 @@ html, body {
 .card-title { font-size: 15px; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 8px; }
 .card-subtitle { font-size: 12px; color: var(--text-muted); }
 
-.chart-container { position: relative; width: 100%; height: 370px; margin-top: 8px; }
+.chart-container {
+  position: relative;
+  width: 100%;
+  height: 390px;
+  min-height: 240px;
+  max-height: 85vh;
+  margin-top: 8px;
+  padding-bottom: 10px;
+}
 .chart-container canvas.tool-crosshair { cursor: crosshair; }
+
+.chart-resize-handle {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 10px;
+  cursor: ns-resize;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+}
+.chart-resize-handle span {
+  width: 44px;
+  height: 3px;
+  border-radius: 99px;
+  background: var(--border-subtle);
+  transition: background 0.15s ease, width 0.15s ease;
+}
+.chart-resize-handle:hover span {
+  background: var(--purple-vibrant);
+  width: 68px;
+}
+
+.card.chart-card-expanded {
+  position: fixed;
+  inset: 14px;
+  z-index: 1200;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 28px);
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.35);
+}
+.card.chart-card-expanded .chart-container {
+  flex: 1 1 auto;
+  height: auto !important;
+  max-height: none;
+}
 
 .chart-toolbar {
   display: flex;
