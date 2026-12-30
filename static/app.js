@@ -588,6 +588,21 @@ function setupEventListeners() {
     crIntervalSel.addEventListener("change", () => switchChartInterval("crypto", crIntervalSel.value));
   }
 
+  // Hover-prefetch on watchlist pills & crypto chips for instant ms click-open
+  document.querySelectorAll(".quick-ticker-btn").forEach((btn) => {
+    btn.addEventListener("mouseenter", () => {
+      const q = btn.getAttribute("data-query") || btn.textContent.trim();
+      const m = btn.getAttribute("data-market") || null;
+      if (q) prefetchStock(q, m);
+    });
+  });
+  document.querySelectorAll(".crypto-chip").forEach((chip) => {
+    chip.addEventListener("mouseenter", () => {
+      const c = chip.getAttribute("data-coin");
+      if (c) prefetchCrypto(c, cryptoDays ? cryptoDays.value : 7);
+    });
+  });
+
   // Autocomplete debounced input
   let debounceTimeout = null;
   tickerInput.addEventListener("input", () => {
@@ -674,6 +689,76 @@ function hideSuggestions() {
 const CLIENT_CACHE_PREFIX = "marketpulse_cache_v1_";
 const CLIENT_CACHE_TTL_MS = 30 * 60 * 1000;
 const CLIENT_CACHE_FRESH_MS = 5 * 60 * 1000;
+const inflightPrefetches = new Map();
+let idlePrefetchScheduled = false;
+
+function prefetchStock(query, market = null) {
+  const cacheKey = `stock:${(query || "").trim().toUpperCase()}:${(market || "auto").toUpperCase()}`;
+  const cached = getClientCache(cacheKey);
+  if (cached && cached.ageMs < CLIENT_CACHE_FRESH_MS) return Promise.resolve(cached.data);
+  if (inflightPrefetches.has(cacheKey)) return inflightPrefetches.get(cacheKey);
+
+  let url = `/api/predict?query=${encodeURIComponent(query)}`;
+  if (market) url += `&market=${encodeURIComponent(market)}`;
+  const p = fetch(url)
+    .then((r) => (r.ok ? r.json() : null))
+    .then((res) => {
+      if (res && res.success && res.data) {
+        setClientCache(cacheKey, res.data);
+        return res.data;
+      }
+      return null;
+    })
+    .catch(() => null)
+    .finally(() => inflightPrefetches.delete(cacheKey));
+
+  inflightPrefetches.set(cacheKey, p);
+  return p;
+}
+
+function prefetchCrypto(symbol, days = 7) {
+  const cacheKey = `crypto:${(symbol || "").trim().toUpperCase()}:${days}`;
+  const cached = getClientCache(cacheKey);
+  if (cached && cached.ageMs < CLIENT_CACHE_FRESH_MS) return Promise.resolve(cached.data);
+  if (inflightPrefetches.has(cacheKey)) return inflightPrefetches.get(cacheKey);
+
+  const p = fetch(`/api/crypto/${encodeURIComponent(symbol)}?days=${encodeURIComponent(days)}`)
+    .then((r) => (r.ok ? r.json() : null))
+    .then((data) => {
+      if (data && data.symbol) {
+        setClientCache(cacheKey, data);
+        return data;
+      }
+      return null;
+    })
+    .catch(() => null)
+    .finally(() => inflightPrefetches.delete(cacheKey));
+
+  inflightPrefetches.set(cacheKey, p);
+  return p;
+}
+
+function scheduleIdlePrefetch() {
+  if (idlePrefetchScheduled) return;
+  idlePrefetchScheduled = true;
+  const run = async () => {
+    const queue = [
+      () => prefetchStock("TCS", "in"),
+      () => prefetchStock("Apple", "us"),
+      () => prefetchStock("Nvidia", "us"),
+      () => prefetchCrypto("BTC", 7),
+    ];
+    for (const task of queue) {
+      await new Promise((r) => setTimeout(r, 600));
+      await task();
+    }
+  };
+  if (typeof window.requestIdleCallback === "function") {
+    window.requestIdleCallback(() => run(), { timeout: 2500 });
+  } else {
+    setTimeout(run, 1500);
+  }
+}
 
 function getClientCache(key, maxAgeMs = CLIENT_CACHE_TTL_MS) {
   try {
@@ -733,28 +818,39 @@ async function analyzeStock(query, market = null) {
   const timeoutId = setTimeout(() => controller.abort(), 25000);
 
   try {
-    let url = `/api/predict?query=${encodeURIComponent(query)}`;
-    if (market) url += `&market=${encodeURIComponent(market)}`;
-
-    const res = await fetch(url, { signal: controller.signal });
-    clearTimeout(timeoutId);
-    const result = await res.json();
-    if (reqId !== stockRequestSeq) return; // Ignore stale out-of-order response
-
-    if (!res.ok || !result.success) {
-      if (!cached) {
-        showError(result.error || `Unable to analyze stock "${query}". Please verify the symbol or company name.`);
-        hideLoading();
-      }
-      return;
+    let resultData = null;
+    if (inflightPrefetches.has(cacheKey)) {
+      resultData = await inflightPrefetches.get(cacheKey);
+      clearTimeout(timeoutId);
+      if (reqId !== stockRequestSeq) return;
     }
 
-    setClientCache(cacheKey, result.data);
-    activeStockData = result.data;
+    if (!resultData) {
+      let url = `/api/predict?query=${encodeURIComponent(query)}`;
+      if (market) url += `&market=${encodeURIComponent(market)}`;
+
+      const res = await fetch(url, { signal: controller.signal });
+      clearTimeout(timeoutId);
+      const result = await res.json();
+      if (reqId !== stockRequestSeq) return; // Ignore stale out-of-order response
+
+      if (!res.ok || !result.success) {
+        if (!cached) {
+          showError(result.error || `Unable to analyze stock "${query}". Please verify the symbol or company name.`);
+          hideLoading();
+        }
+        return;
+      }
+      resultData = result.data;
+    }
+
+    setClientCache(cacheKey, resultData);
+    activeStockData = resultData;
     fullChartData = activeStockData.chart_data;
     renderStockData(activeStockData);
     hideLoading();
     resultsSection.style.display = "flex";
+    scheduleIdlePrefetch();
 
   } catch (err) {
     clearTimeout(timeoutId);

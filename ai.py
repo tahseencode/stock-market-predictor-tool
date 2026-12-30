@@ -33,7 +33,7 @@ import requests
 import yfinance as yf
 from sklearn.ensemble import (
     RandomForestRegressor,
-    GradientBoostingRegressor,
+    HistGradientBoostingRegressor,
     ExtraTreesRegressor,
 )
 from sklearn.linear_model import Ridge
@@ -49,6 +49,67 @@ if os.environ.get("VERCEL"):
         yf.set_tz_cache_location("/tmp/py-yfinance")
     except Exception:
         pass
+
+_YF_SESSION = requests.Session()
+_YF_SESSION.headers.update({
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+    "Accept": "application/json",
+})
+
+
+def fetch_yahoo_ohlc_fast(
+    ticker: str,
+    range_str: str = "3y",
+    interval: str = "1d",
+    timeout: float = 5.0,
+) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+    """
+    Fast direct Yahoo Finance v8 chart API fetch using a persistent keep-alive
+    Session (~150-400ms vs ~5s yfinance crumb overhead), with yfinance fallback.
+    """
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}"
+    try:
+        resp = _YF_SESSION.get(
+            url,
+            params={"range": range_str, "interval": interval, "includePrePost": "false"},
+            timeout=timeout,
+        )
+        if resp.status_code == 200:
+            data = resp.json()
+            res_list = (data.get("chart") or {}).get("result") or []
+            if res_list:
+                res = res_list[0]
+                meta = res.get("meta") or {}
+                ts = res.get("timestamp") or []
+                quotes = ((res.get("indicators") or {}).get("quote") or [{}])[0]
+                if ts and quotes.get("close"):
+                    idx = pd.to_datetime(ts, unit="s", utc=True).tz_convert(None)
+                    df = pd.DataFrame(
+                        {
+                            "Open": quotes.get("open"),
+                            "High": quotes.get("high"),
+                            "Low": quotes.get("low"),
+                            "Close": quotes.get("close"),
+                            "Volume": quotes.get("volume"),
+                        },
+                        index=idx,
+                    )
+                    df = df.dropna(subset=["Close"])
+                    df["Open"] = df["Open"].fillna(df["Close"])
+                    df["High"] = df["High"].fillna(df["Close"])
+                    df["Low"] = df["Low"].fillna(df["Close"])
+                    df["Volume"] = df["Volume"].fillna(0)
+                    if not df.empty:
+                        return df, meta
+    except Exception:
+        pass
+
+    # Fallback to yfinance
+    tk = yf.Ticker(ticker)
+    hist = tk.history(period=range_str, interval=interval)
+    if hist is None or hist.empty:
+        hist = yf.download(ticker, period=range_str, interval=interval, progress=False)
+    return (hist if hist is not None else pd.DataFrame()), {}
 
 # ---------------------------------------------------------
 # Known Market Aliases (Indian & US Equities / Indices)
@@ -702,18 +763,18 @@ FEATURE_COLS = [
 
 
 def _build_ensemble_models(fast: bool = False):
-    """Creates a diverse 4-model ensemble combining tree ensembles, Huber boosting, and Ridge regression."""
+    """Creates a diverse 4-model ensemble combining tree ensembles, histogram boosting, and Ridge regression."""
     is_vercel = bool(os.environ.get("VERCEL"))
     tree_jobs = 1 if is_vercel else -1
     if fast:
-        n_trees = 35
-        n_gbr = 30
+        n_trees = 24
+        n_gbr = 25
     elif is_vercel:
-        n_trees = 60
-        n_gbr = 45
+        n_trees = 40
+        n_gbr = 40
     else:
-        n_trees = 100
-        n_gbr = 70
+        n_trees = 60
+        n_gbr = 55
     return {
         "rf": RandomForestRegressor(
             n_estimators=n_trees,
@@ -731,13 +792,11 @@ def _build_ensemble_models(fast: bool = False):
             random_state=42,
             n_jobs=tree_jobs,
         ),
-        "gbr": GradientBoostingRegressor(
-            n_estimators=n_gbr,
-            learning_rate=0.035 if (fast or is_vercel) else 0.03,
+        "gbr": HistGradientBoostingRegressor(
+            max_iter=n_gbr,
+            learning_rate=0.05 if (fast or is_vercel) else 0.04,
             max_depth=3,
-            subsample=0.8,
-            loss="huber",
-            alpha=0.9,
+            l2_regularization=1.0,
             random_state=42,
         ),
         "ridge": Pipeline([
@@ -904,70 +963,28 @@ def train_and_predict_ensemble(
 
 def predict_stock(ticker: str) -> Optional[Dict[str, Any]]:
     """
-    Downloads historical data, trains an ensemble model (RandomForest + GradientBoosting),
+    Downloads historical data, trains a 4-model ensemble,
     and computes expected price, directional hit rate, confidence intervals, and key levels.
     """
     try:
-        ticker_obj = yf.Ticker(ticker)
-        
-        # Safe currency determination
-        currency_code = "INR" if (".NS" in ticker or ".BO" in ticker or ticker.startswith("^NSE") or ticker.startswith("^BSE")) else "USD"
-        try:
-            if hasattr(ticker_obj, 'fast_info') and ticker_obj.fast_info is not None:
-                c = ticker_obj.fast_info.get('currency')
-                if c:
-                    currency_code = c
-        except Exception:
-            pass
+        hist, meta = fetch_yahoo_ohlc_fast(ticker, range_str="3y", interval="1d")
+        if hist.empty or len(hist) < 40:
+            return None
+
+        default_curr = "INR" if (".NS" in ticker or ".BO" in ticker or ticker.startswith("^NSE") or ticker.startswith("^BSE")) else "USD"
+        currency_code = meta.get("currency") or default_curr
         currency_sym = get_currency_symbol(currency_code, ticker)
-        
-        # Meta info & Fundamentals
-        company_name = ticker
+
+        company_name = meta.get("longName") or meta.get("shortName") or ticker
         sector = "General Market"
         industry = "Equity"
         market_cap = None
         pe_ratio = None
-        week_52_high = None
-        week_52_low = None
+        week_52_high = meta.get("fiftyTwoWeekHigh")
+        week_52_low = meta.get("fiftyTwoWeekLow")
         beta = None
         dividend_yield = None
-        avg_volume = None
-
-        def _fetch_info():
-            try:
-                return ticker_obj.info or {}
-            except Exception:
-                return {}
-
-        def _fetch_history():
-            h = ticker_obj.history(period="5y", interval="1d")
-            if h.empty or len(h) < 60:
-                h = yf.download(ticker, period="5y", interval="1d", progress=False)
-            return h
-
-        with ThreadPoolExecutor(max_workers=2) as io_pool:
-            fut_hist = io_pool.submit(_fetch_history)
-            fut_info = io_pool.submit(_fetch_info)
-            hist = fut_hist.result()
-            try:
-                info = fut_info.result(timeout=2.5)
-            except (FuturesTimeoutError, Exception):
-                info = {}
-
-        if info:
-            company_name = info.get('longName', info.get('shortName', ticker))
-            sector = info.get('sector', sector)
-            industry = info.get('industry', industry)
-            market_cap = info.get('marketCap')
-            pe_ratio = info.get('trailingPE') or info.get('forwardPE')
-            week_52_high = info.get('fiftyTwoWeekHigh')
-            week_52_low = info.get('fiftyTwoWeekLow')
-            beta = info.get('beta')
-            dividend_yield = info.get('dividendYield')
-            avg_volume = info.get('averageVolume') or info.get('averageDailyVolume10Day')
-
-        if hist.empty or len(hist) < 40:
-            return None
+        avg_volume = meta.get("regularMarketVolume")
                 
         df = calculate_technical_indicators(hist)
 

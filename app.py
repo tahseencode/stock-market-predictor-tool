@@ -665,7 +665,8 @@ def api_ohlc(
                     return JSONResponse(content=cached, headers={"Cache-Control": f"public, max-age={ttl}"})
 
         try:
-            hist = yf.Ticker(clean_ticker).history(period=period, interval=yf_iv)
+            from ai import fetch_yahoo_ohlc_fast
+            hist, _ = fetch_yahoo_ohlc_fast(clean_ticker, range_str=period, interval=yf_iv)
             if hist is None or hist.empty:
                 raise HTTPException(status_code=404, detail=f"No {iv} market data available for '{clean_ticker}' right now.")
 
@@ -731,14 +732,22 @@ def api_tick(ticker: str = Query(..., min_length=1, max_length=24)):
         raise HTTPException(status_code=400, detail="Invalid ticker symbol.")
 
     try:
-        tk = yf.Ticker(clean_ticker)
+        from ai import _YF_SESSION
         price = None
-        if hasattr(tk, "fast_info") and tk.fast_info is not None:
-            price = tk.fast_info.get("lastPrice")
+        resp = _YF_SESSION.get(
+            f"https://query1.finance.yahoo.com/v8/finance/chart/{clean_ticker}",
+            params={"range": "1d", "interval": "1m"},
+            timeout=3.0,
+        )
+        if resp.status_code == 200:
+            res_list = (resp.json().get("chart") or {}).get("result") or []
+            if res_list:
+                meta = res_list[0].get("meta") or {}
+                price = meta.get("regularMarketPrice")
         if price is None:
-            h = tk.history(period="1d", interval="1m")
-            if h is not None and not h.empty:
-                price = float(h["Close"].iloc[-1])
+            tk = yf.Ticker(clean_ticker)
+            if hasattr(tk, "fast_info") and tk.fast_info is not None:
+                price = tk.fast_info.get("lastPrice")
         if price is None:
             raise HTTPException(status_code=404, detail=f"No live quote for '{clean_ticker}'.")
         px = safe_float(price, 0.0)

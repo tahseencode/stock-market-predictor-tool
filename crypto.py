@@ -16,6 +16,7 @@ import yfinance as yf
 from ai import (
     calculate_technical_indicators,
     train_and_predict_ensemble,
+    fetch_yahoo_ohlc_fast,
     FEATURE_COLS,
     safe_float,
     PredictionUpstreamError,
@@ -197,29 +198,8 @@ def predict_crypto(query: str, days: int = 7) -> Optional[Dict[str, Any]]:
         return None
 
     try:
-        ticker_obj = yf.Ticker(ticker)
-        def _fetch_info():
-            try:
-                return ticker_obj.info or {}
-            except Exception:
-                return {}
-
-        def _fetch_history():
-            h = ticker_obj.history(period="5y", interval="1d")
-            if h.empty or len(h) < 60:
-                h = yf.download(ticker, period="5y", interval="1d", progress=False)
-            return h
-
-        with ThreadPoolExecutor(max_workers=2) as io_pool:
-            fut_hist = io_pool.submit(_fetch_history)
-            fut_info = io_pool.submit(_fetch_info)
-            hist = fut_hist.result()
-            try:
-                info = fut_info.result(timeout=2.5)
-            except (FuturesTimeoutError, Exception):
-                info = {}
-
-        name = (info.get("shortName") or info.get("longName") or ticker) if info else ticker
+        hist, meta = fetch_yahoo_ohlc_fast(ticker, range_str="3y", interval="1d")
+        name = (meta.get("shortName") or meta.get("longName") or ticker) if meta else ticker
         if hist.empty or len(hist) < 40:
             return None
 
