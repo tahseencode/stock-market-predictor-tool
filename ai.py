@@ -857,9 +857,9 @@ def train_and_predict_ensemble(
         if learned_weights is None:
             weights_map = {"rf": 0.25, "et": 0.25, "gbr": 0.30, "ridge": 0.20}
             val_split = max(20, int(len(X_tr) * 0.8))
-            if len(X_tr) - val_split >= 12:
-                X_sub, X_val = X_tr.iloc[:val_split], X_tr.iloc[val_split:]
-                y_sub, y_val = y_tr.iloc[:val_split], y_tr.iloc[val_split:]
+            if val_split - gap >= 20 and len(X_tr) - val_split >= 12:
+                X_sub, X_val = X_tr.iloc[:val_split - gap], X_tr.iloc[val_split:]
+                y_sub, y_val = y_tr.iloc[:val_split - gap], y_tr.iloc[val_split:]
                 lo_s, hi_s = np.quantile(y_sub, [0.01, 0.99])
                 y_sub_w = y_sub.clip(lo_s, hi_s)
                 sw_sub = np.exp(np.linspace(-1.5, 0.0, len(X_sub)))
@@ -1035,8 +1035,10 @@ def predict_stock(ticker: str) -> Optional[Dict[str, Any]]:
             range_5d_upper = max(range_5d_lower, current_close * (1.0 + pred_5d_return + resid_q_5d[1]))
         else:
             pred_5d_return = float(np.clip(pred_return * 2.2, -0.20, 0.20))
-            range_5d_lower = max(0.01, current_close * (1.0 + pred_5d_return + np.sqrt(5) * resid_q[0]))
-            range_5d_upper = max(range_5d_lower, current_close * (1.0 + pred_5d_return + np.sqrt(5) * resid_q[1]))
+            hist_5d = df["target_return_5d"].dropna() if "target_return_5d" in df else pd.Series(dtype=float)
+            q5 = np.quantile(hist_5d, [0.025, 0.975]) if len(hist_5d) >= 20 else resid_q
+            range_5d_lower = max(0.01, current_close * (1.0 + pred_5d_return + float(q5[0])))
+            range_5d_upper = max(range_5d_lower, current_close * (1.0 + pred_5d_return + float(q5[1])))
         predicted_5d_price = current_close * (1.0 + pred_5d_return)
         
         # Support and Resistance Ladder
