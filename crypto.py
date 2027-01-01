@@ -13,14 +13,9 @@ import numpy as np
 import pandas as pd
 import yfinance as yf
 
-from ai import (
-    calculate_technical_indicators,
-    train_and_predict_ensemble,
-    fetch_yahoo_ohlc_fast,
-    FEATURE_COLS,
-    safe_float,
-    PredictionUpstreamError,
-)
+from data import fetch_yahoo_ohlc_fast, safe_float, PredictionUpstreamError
+from features import calculate_technical_indicators, FEATURE_COLS
+from model import train_and_predict_ensemble
 
 logger = logging.getLogger(__name__)
 

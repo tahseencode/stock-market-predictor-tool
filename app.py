@@ -22,16 +22,18 @@ from pydantic import BaseModel, Field
 import requests
 import uvicorn
 
-# Import quantitative prediction engine from ai.py and crypto.py
-from ai import (
+# Import modular quantitative prediction engine
+from data import (
     resolve_ticker,
-    predict_stock,
     POPULAR_ALIASES,
-    init_gemini,
-    ask_gemini,
     get_currency_symbol,
     PredictionUpstreamError,
+    fetch_yahoo_ohlc_fast,
+    _YF_SESSION,
+    safe_float,
 )
+from model import predict_stock
+from chat import init_gemini, ask_gemini
 from crypto import (
     predict_crypto,
     resolve_crypto_symbol,
@@ -665,7 +667,6 @@ def api_ohlc(
                     return JSONResponse(content=cached, headers={"Cache-Control": f"public, max-age={ttl}"})
 
         try:
-            from ai import fetch_yahoo_ohlc_fast
             hist, _ = fetch_yahoo_ohlc_fast(clean_ticker, range_str=period, interval=yf_iv)
             if hist is None or hist.empty:
                 raise HTTPException(status_code=404, detail=f"No {iv} market data available for '{clean_ticker}' right now.")
@@ -732,7 +733,6 @@ def api_tick(ticker: str = Query(..., min_length=1, max_length=24)):
         raise HTTPException(status_code=400, detail="Invalid ticker symbol.")
 
     try:
-        from ai import _YF_SESSION
         price = None
         resp = _YF_SESSION.get(
             f"https://query1.finance.yahoo.com/v8/finance/chart/{clean_ticker}",
