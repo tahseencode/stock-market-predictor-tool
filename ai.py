@@ -6,13 +6,14 @@ from data import (
     POPULAR_ALIASES,
     PredictionUpstreamError,
     _YF_SESSION,
+    fetch_market_context,
     fetch_yahoo_ohlc_fast,
     get_currency_symbol,
     is_valid_ticker,
     resolve_ticker,
     safe_float,
 )
-from features import FEATURE_COLS, calculate_technical_indicators
+from features import FEATURE_COLS, FEATURE_LABELS, calculate_technical_indicators
 from model import (
     _build_ensemble_models,
     _fit_with_weights,
@@ -32,12 +33,14 @@ __all__ = [
     "POPULAR_ALIASES",
     "PredictionUpstreamError",
     "_YF_SESSION",
+    "fetch_market_context",
     "fetch_yahoo_ohlc_fast",
     "get_currency_symbol",
     "is_valid_ticker",
     "resolve_ticker",
     "safe_float",
     "FEATURE_COLS",
+    "FEATURE_LABELS",
     "calculate_technical_indicators",
     "_build_ensemble_models",
     "_fit_with_weights",

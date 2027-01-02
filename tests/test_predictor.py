@@ -21,6 +21,7 @@ import app as app_module
 from chat import init_gemini
 from data import get_currency_symbol, resolve_ticker
 from features import FEATURE_COLS, calculate_technical_indicators
+from model import train_and_predict_ensemble
 
 
 def _make_ohlcv(n: int = 260) -> pd.DataFrame:
@@ -65,6 +66,29 @@ class PredictorTests(unittest.TestCase):
         self.assertTrue(((df["rsi_14"].dropna() >= 0.0) & (df["rsi_14"].dropna() <= 100.0)).all())
         self.assertTrue((df["atr_raw"].dropna() > 0.0).all())
         self.assertTrue((df["bb_bandwidth"].dropna() >= 0.0).all())
+
+    def test_market_context_linear_baseline_and_feature_importance(self):
+        raw = _make_ohlcv(260)
+        bench = _make_ohlcv(260)
+        vix = _make_ohlcv(260)
+        vix["Close"] = 18.0
+        sec = _make_ohlcv(260)
+        df = calculate_technical_indicators(
+            raw,
+            market_ctx={"benchmark": bench, "vix": vix, "sector": sec},
+        )
+        for col in ("mkt_ret_1d", "mkt_ret_5d", "rel_strength_5d", "vix_level", "vix_chg_5d", "sector_ret_5d"):
+            self.assertIn(col, df.columns)
+            self.assertTrue(np.isfinite(df[col].iloc[-1]))
+
+        ens = train_and_predict_ensemble(df, FEATURE_COLS, target_col="target_return", horizon=1)
+        self.assertIsNotNone(ens)
+        self.assertIn("mae_linear", ens)
+        self.assertIn("hit_rate_linear", ens)
+        self.assertIn("beats_linear", ens)
+        fi = ens.get("feature_importance", [])
+        self.assertGreater(len(fi), 0)
+        self.assertTrue(all("label" in x and "importance_pct" in x for x in fi))
 
     def test_api_invalid_symbols(self):
         client = TestClient(app_module.app)

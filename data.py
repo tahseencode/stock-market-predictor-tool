@@ -5,6 +5,9 @@ Market data fetching, ticker resolution, and currency utilities.
 import logging
 import os
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor
+from threading import Lock
 from typing import Any, Dict, Optional, Tuple
 
 import numpy as np
@@ -85,6 +88,81 @@ def fetch_yahoo_ohlc_fast(
     if hist is None or hist.empty:
         hist = yf.download(ticker, period=range_str, interval=interval, progress=False)
     return (hist if hist is not None else pd.DataFrame()), {}
+
+
+_MKT_CTX_CACHE: Dict[str, Tuple[float, pd.DataFrame]] = {}
+_MKT_CTX_LOCK = Lock()
+_MKT_CTX_TTL = 900  # 15 minutes
+
+
+def _fetch_cached_series(symbol: str) -> pd.DataFrame:
+    now = time.time()
+    with _MKT_CTX_LOCK:
+        if symbol in _MKT_CTX_CACHE:
+            ts, df_cached = _MKT_CTX_CACHE[symbol]
+            if now - ts < _MKT_CTX_TTL:
+                return df_cached
+    df, _ = fetch_yahoo_ohlc_fast(symbol, range_str="3y", interval="1d", timeout=3.0)
+    if df is not None and not df.empty:
+        with _MKT_CTX_LOCK:
+            _MKT_CTX_CACHE[symbol] = (time.time(), df)
+    return df if df is not None else pd.DataFrame()
+
+
+def fetch_market_context(ticker: str, sector: str = "") -> Dict[str, pd.DataFrame]:
+    """
+    Fetches benchmark index (NIFTY 50 / S&P 500), volatility index (India VIX / VIX),
+    and sector index/ETF concurrently with 15-min caching.
+    """
+    is_in = ".NS" in ticker or ".BO" in ticker or ticker.startswith("^NSE") or ticker.startswith("^BSE")
+    bench_sym = "^NSEI" if is_in else "^GSPC"
+    vix_sym = "^INDIAVIX" if is_in else "^VIX"
+
+    sec_l = (sector or "").lower()
+    if is_in:
+        if any(k in sec_l for k in ("bank", "financ")):
+            sec_sym = "^NSEBANK"
+        elif any(k in sec_l for k in ("tech", "soft", "it")):
+            sec_sym = "^CNXIT"
+        elif "auto" in sec_l:
+            sec_sym = "^CNXAUTO"
+        elif any(k in sec_l for k in ("pharma", "health")):
+            sec_sym = "^CNXPHARMA"
+        elif "energy" in sec_l or "oil" in sec_l:
+            sec_sym = "^CNXENERGY"
+        else:
+            sec_sym = "^NSEI"
+    else:
+        if "tech" in sec_l:
+            sec_sym = "XLK"
+        elif "financ" in sec_l:
+            sec_sym = "XLF"
+        elif "energy" in sec_l:
+            sec_sym = "XLE"
+        elif "health" in sec_l:
+            sec_sym = "XLV"
+        elif "consumer" in sec_l:
+            sec_sym = "XLY"
+        elif "industr" in sec_l:
+            sec_sym = "XLI"
+        else:
+            sec_sym = "^GSPC"
+
+    symbols = list(dict.fromkeys([bench_sym, vix_sym, sec_sym]))
+    results: Dict[str, pd.DataFrame] = {}
+    with ThreadPoolExecutor(max_workers=len(symbols)) as pool:
+        futs = {sym: pool.submit(_fetch_cached_series, sym) for sym in symbols}
+        for sym, fut in futs.items():
+            try:
+                results[sym] = fut.result(timeout=3.5)
+            except Exception:
+                results[sym] = pd.DataFrame()
+
+    return {
+        "benchmark": results.get(bench_sym, pd.DataFrame()),
+        "vix": results.get(vix_sym, pd.DataFrame()),
+        "sector": results.get(sec_sym, pd.DataFrame()),
+    }
 
 # ---------------------------------------------------------
 # Known Market Aliases (Indian & US Equities / Indices)

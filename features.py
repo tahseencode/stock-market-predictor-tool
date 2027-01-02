@@ -2,10 +2,15 @@
 Stationary quantitative technical indicator engineering and feature definitions.
 """
 
+from typing import Dict, Optional
+
 import numpy as np
 import pandas as pd
 
-def calculate_technical_indicators(df: pd.DataFrame) -> pd.DataFrame:
+def calculate_technical_indicators(
+    df: pd.DataFrame,
+    market_ctx: Optional[Dict[str, pd.DataFrame]] = None,
+) -> pd.DataFrame:
     """
     Computes professional quantitative indicators.
     All features are stationary or relative to prevent non-stationary drift.
@@ -130,7 +135,47 @@ def calculate_technical_indicators(df: pd.DataFrame) -> pd.DataFrame:
     obv_dir = np.sign(close.diff().fillna(0.0))
     df['obv'] = (obv_dir * volume.fillna(0.0)).cumsum()
     df['obv_sma20'] = df['obv'].rolling(20, min_periods=5).mean()
-    
+
+    # 15. Market Context Features (Benchmark NIFTY50/S&P500, VIX, Sector Index)
+    # Strictly backward-looking ffill alignment (zero future leakage)
+    base_idx = pd.to_datetime(df.index).normalize()
+    bench_df = (market_ctx or {}).get("benchmark")
+    vix_df = (market_ctx or {}).get("vix")
+    sec_df = (market_ctx or {}).get("sector")
+
+    if bench_df is not None and not bench_df.empty and "Close" in bench_df:
+        b_s = bench_df["Close"].copy()
+        b_s.index = pd.to_datetime(b_s.index).normalize()
+        b_s = b_s[~b_s.index.duplicated(keep="last")].reindex(base_idx, method="ffill")
+        b_vals = pd.Series(b_s.values, index=df.index)
+        df["mkt_ret_1d"] = b_vals.pct_change(1).fillna(0.0)
+        df["mkt_ret_5d"] = b_vals.pct_change(5).fillna(0.0)
+        df["rel_strength_5d"] = (df["ret_5d"] - df["mkt_ret_5d"]).fillna(0.0)
+    else:
+        df["mkt_ret_1d"] = 0.0
+        df["mkt_ret_5d"] = 0.0
+        df["rel_strength_5d"] = 0.0
+
+    if vix_df is not None and not vix_df.empty and "Close" in vix_df:
+        v_s = vix_df["Close"].copy()
+        v_s.index = pd.to_datetime(v_s.index).normalize()
+        v_s = v_s[~v_s.index.duplicated(keep="last")].reindex(base_idx, method="ffill")
+        v_vals = pd.Series(v_s.values, index=df.index)
+        df["vix_level"] = (v_vals / 100.0).fillna(0.18)
+        df["vix_chg_5d"] = v_vals.pct_change(5).fillna(0.0)
+    else:
+        df["vix_level"] = 0.18
+        df["vix_chg_5d"] = 0.0
+
+    if sec_df is not None and not sec_df.empty and "Close" in sec_df:
+        s_s = sec_df["Close"].copy()
+        s_s.index = pd.to_datetime(s_s.index).normalize()
+        s_s = s_s[~s_s.index.duplicated(keep="last")].reindex(base_idx, method="ffill")
+        s_vals = pd.Series(s_s.values, index=df.index)
+        df["sector_ret_5d"] = s_vals.pct_change(5).fillna(0.0)
+    else:
+        df["sector_ret_5d"] = 0.0
+
     # Targets: Next Day Return & 5-Day Forward Return
     df['target_return'] = df['ret_1d'].shift(-1)
     df['target_return_5d'] = (close.shift(-5) / close) - 1.0
@@ -145,7 +190,45 @@ FEATURE_COLS = [
     'rsi_14', 'rsi_7', 'macd_line_ratio', 'macd_signal_ratio', 'macd_hist_ratio',
     'bb_pct_b', 'bb_bandwidth', 'atr_ratio', 'vol_20', 'vol_regime',
     'volume_ratio', 'intraday_spread', 'close_pos_in_range', 'gap_pct',
-    'stoch_k', 'stoch_d'
+    'stoch_k', 'stoch_d',
+    'mkt_ret_1d', 'mkt_ret_5d', 'rel_strength_5d', 'vix_level', 'vix_chg_5d', 'sector_ret_5d',
 ]
+
+FEATURE_LABELS = {
+    'ret_1d': '1-Day Return',
+    'ret_2d': '2-Day Return',
+    'ret_3d': '3-Day Return',
+    'ret_5d': '5-Day Momentum',
+    'ret_10d': '10-Day Momentum',
+    'ret_20d': '20-Day Trend',
+    'sma_10_ratio': 'Price vs SMA 10',
+    'sma_20_ratio': 'Price vs SMA 20',
+    'sma_50_ratio': 'Price vs SMA 50',
+    'sma_200_ratio': 'Price vs SMA 200',
+    'ema_12_ratio': 'Price vs EMA 12',
+    'ema_26_ratio': 'Price vs EMA 26',
+    'rsi_14': 'RSI (14-Day)',
+    'rsi_7': 'Fast RSI (7-Day)',
+    'macd_line_ratio': 'MACD Line',
+    'macd_signal_ratio': 'MACD Signal',
+    'macd_hist_ratio': 'MACD Histogram',
+    'bb_pct_b': 'Bollinger %B',
+    'bb_bandwidth': 'Bollinger Width',
+    'atr_ratio': 'ATR Volatility %',
+    'vol_20': '20-Day Volatility',
+    'vol_regime': 'Volatility Regime',
+    'volume_ratio': 'Volume Ratio',
+    'intraday_spread': 'Intraday Range',
+    'close_pos_in_range': 'Close in Range',
+    'gap_pct': 'Overnight Gap %',
+    'stoch_k': 'Stochastic %K',
+    'stoch_d': 'Stochastic %D',
+    'mkt_ret_1d': 'Market Index 1D Return',
+    'mkt_ret_5d': 'Market Index 5D Return',
+    'rel_strength_5d': 'Rel. Strength vs Index',
+    'vix_level': 'VIX Level',
+    'vix_chg_5d': 'VIX 5-Day Change',
+    'sector_ret_5d': 'Sector Index 5D Return',
+}
 
 

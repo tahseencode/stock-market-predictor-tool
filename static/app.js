@@ -981,6 +981,43 @@ function renderStockData(data) {
   maeBaselineText.textContent = `${maeNC.toFixed(2)}%`;
   mapeComparisonText.textContent = `Price MAPE: ${data.mape.toFixed(2)}% vs ${(data.mape_no_change || data.mape).toFixed(2)}% no-change`;
 
+  const linEl = document.getElementById("linearCompareText");
+  if (linEl) {
+    if (data.mae_linear_pct !== undefined && data.hit_rate_linear !== undefined) {
+      const statusTxt = data.beats_linear
+        ? "Ensemble beats Linear Regression"
+        : "Simpler Linear Regression matches or beats Ensemble here";
+      linEl.textContent = `vs Linear Regression: Ensemble MAE ${maeM.toFixed(2)}% / Hit ${hit.toFixed(1)}% vs Linear MAE ${Number(data.mae_linear_pct).toFixed(2)}% / Hit ${Number(data.hit_rate_linear).toFixed(1)}% — ${statusTxt}`;
+      linEl.style.color = data.beats_linear ? "var(--neon-green)" : "var(--amber)";
+    } else {
+      linEl.textContent = "vs Linear Regression: --";
+    }
+  }
+
+  const fiList = document.getElementById("featureImportanceList");
+  if (fiList) {
+    const items = Array.isArray(data.feature_importance) ? data.feature_importance : [];
+    if (!items.length) {
+      fiList.innerHTML = `<div style="font-size:12px; color:var(--text-muted);">Feature importance unavailable for this symbol.</div>`;
+    } else {
+      const maxPct = Math.max(...items.map((x) => x.importance_pct || 0), 1);
+      fiList.innerHTML = items.map((item) => {
+        const w = Math.max(8, Math.round(((item.importance_pct || 0) / maxPct) * 100));
+        return `
+          <div style="padding: 8px 10px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: var(--bg-surface-elevated);">
+            <div style="display: flex; justify-content: space-between; font-size: 11.5px; font-weight: 600; margin-bottom: 5px;">
+              <span>${escapeHtml(item.label || item.feature)}</span>
+              <span class="mono-num" style="color: var(--purple-vibrant);">${Number(item.importance_pct).toFixed(1)}%</span>
+            </div>
+            <div class="meter-track" style="height: 5px;">
+              <div class="meter-fill" style="width: ${w}%; background: linear-gradient(90deg, var(--purple-vibrant), var(--neon-green));"></div>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+  }
+
   if (baselineBadge) {
     if (data.beats_baseline) {
       baselineBadge.textContent = `Beats Baselines (n=${nTest})`;

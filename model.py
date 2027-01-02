@@ -14,13 +14,13 @@ from sklearn.ensemble import (
     HistGradientBoostingRegressor,
     RandomForestRegressor,
 )
-from sklearn.linear_model import Ridge
+from sklearn.linear_model import LinearRegression, Ridge
 from sklearn.model_selection import TimeSeriesSplit
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
-from data import PredictionUpstreamError, fetch_yahoo_ohlc_fast, get_currency_symbol, safe_float
-from features import FEATURE_COLS, calculate_technical_indicators
+from data import PredictionUpstreamError, fetch_market_context, fetch_yahoo_ohlc_fast, get_currency_symbol, safe_float
+from features import FEATURE_COLS, FEATURE_LABELS, calculate_technical_indicators
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +109,7 @@ def train_and_predict_ensemble(
 
     tscv = TimeSeriesSplit(n_splits=n_splits, gap=gap, test_size=test_size)
     oos = pd.Series(np.nan, index=y.index, dtype=float)
+    linear_oos = pd.Series(np.nan, index=y.index, dtype=float)
     learned_weights = None
 
     for tr, te in tscv.split(X):
@@ -147,6 +148,10 @@ def train_and_predict_ensemble(
             fold_pred += learned_weights[name] * mdl.predict(X_te)
         oos.iloc[te] = fold_pred
 
+        lin_pipe = Pipeline([("scaler", StandardScaler()), ("lr", LinearRegression())])
+        lin_pipe.fit(X_tr, y_tr_w, lr__sample_weight=sw_tr)
+        linear_oos.iloc[te] = lin_pipe.predict(X_te)
+
     last_weights = learned_weights or {"rf": 0.25, "et": 0.25, "gbr": 0.30, "ridge": 0.20}
 
     m = oos.notna()
@@ -156,12 +161,15 @@ def train_and_predict_ensemble(
 
     y_oos = y[m]
     p_oos = oos[m]
+    lin_p = linear_oos[m]
     resid = y_oos - p_oos
 
     hit_rate = float((np.sign(p_oos) == np.sign(y_oos)).mean() * 100.0)
     always_up_baseline = float((y_oos > 0).mean() * 100.0)
     mae_model = float(resid.abs().mean())
     mae_no_change = float(y_oos.abs().mean())
+    mae_linear = float((y_oos - lin_p).abs().mean())
+    hit_rate_linear = float((np.sign(lin_p) == np.sign(y_oos)).mean() * 100.0)
     resid_q = np.quantile(resid, [0.025, 0.975])
 
     # Price-level MAPE for both model and no-change ("tomorrow = today") baseline
@@ -179,6 +187,7 @@ def train_and_predict_ensemble(
     beats_direction_baseline = hit_rate > always_up_baseline
     beats_mae_baseline = mae_model < mae_no_change
     beats_baseline = bool(beats_direction_baseline and beats_mae_baseline)
+    beats_linear = bool(mae_model <= mae_linear and hit_rate >= hit_rate_linear)
 
     # Refit on 100% of labeled data so live prediction reflects the latest market regime
     lo_all, hi_all = np.quantile(y, [0.01, 0.99])
@@ -198,6 +207,35 @@ def train_and_predict_ensemble(
         _fit_with_weights(mdl, X, y_all_w, sw_all)
         pred_return += last_weights[name] * safe_float(mdl.predict(latest_features_df)[0], 0.0)
 
+    # Compute blended feature importance across RF, ExtraTrees, and standardized Ridge
+    imp_vec = np.zeros(len(feature_cols), dtype=float)
+    w_sum = 0.0
+    for name in ("rf", "et"):
+        fi = getattr(live_models[name], "feature_importances_", None)
+        if fi is not None and len(fi) == len(feature_cols):
+            fi_norm = fi / (np.sum(fi) + 1e-12)
+            imp_vec += last_weights.get(name, 0.25) * fi_norm
+            w_sum += last_weights.get(name, 0.25)
+    ridge_mdl = live_models["ridge"].named_steps.get("ridge")
+    if ridge_mdl is not None and hasattr(ridge_mdl, "coef_"):
+        rc = np.abs(np.asarray(ridge_mdl.coef_, dtype=float))
+        rc_norm = rc / (np.sum(rc) + 1e-12)
+        imp_vec += last_weights.get("ridge", 0.20) * rc_norm
+        w_sum += last_weights.get("ridge", 0.20)
+    if w_sum > 0:
+        imp_vec = imp_vec / w_sum
+    imp_total = float(np.sum(imp_vec)) or 1.0
+    top_idx = np.argsort(imp_vec)[::-1][:8]
+    feature_importance = [
+        {
+            "feature": feature_cols[i],
+            "label": FEATURE_LABELS.get(feature_cols[i], feature_cols[i]),
+            "importance_pct": round(float(imp_vec[i] / imp_total) * 100.0, 1),
+            "value": round(safe_float(latest_features_df.iloc[0, i], 0.0), 4),
+        }
+        for i in top_idx
+    ]
+
     oos_dates = [d.strftime("%Y-%m-%d") if hasattr(d, "strftime") else str(d)[:10] for d in y_oos.index]
     backtest_series = {
         "dates": oos_dates[-120:],
@@ -211,6 +249,9 @@ def train_and_predict_ensemble(
         "always_up_baseline": safe_float(always_up_baseline, 50.0),
         "mae_model": safe_float(mae_model, 0.0),
         "mae_no_change": safe_float(mae_no_change, 0.0),
+        "mae_linear": safe_float(mae_linear, 0.0),
+        "hit_rate_linear": safe_float(hit_rate_linear, 50.0),
+        "beats_linear": beats_linear,
         "mape": safe_float(mape, 0.0),
         "mape_no_change": safe_float(mape_no_change, 0.0),
         "resid_q": [safe_float(resid_q[0], -0.02), safe_float(resid_q[1], 0.02)],
@@ -218,6 +259,7 @@ def train_and_predict_ensemble(
         "beats_direction_baseline": beats_direction_baseline,
         "beats_mae_baseline": beats_mae_baseline,
         "beats_baseline": beats_baseline,
+        "feature_importance": feature_importance,
         "backtest_series": backtest_series,
         "mean_train_return": safe_float(y.mean(), 0.0),
         "weights": last_weights,
@@ -248,7 +290,8 @@ def predict_stock(ticker: str) -> Optional[Dict[str, Any]]:
         dividend_yield = None
         avg_volume = meta.get("regularMarketVolume")
                 
-        df = calculate_technical_indicators(hist)
+        market_ctx = fetch_market_context(ticker, sector=sector)
+        df = calculate_technical_indicators(hist, market_ctx=market_ctx)
 
         # Train 1-Day and 5-Day Walk-Forward Ensembles concurrently
         with ThreadPoolExecutor(max_workers=2) as ml_pool:
@@ -452,6 +495,10 @@ def predict_stock(ticker: str) -> Optional[Dict[str, Any]]:
             'always_up_baseline': always_up_baseline,
             'mae_model_pct': mae_model_pct,
             'mae_no_change_pct': mae_no_change_pct,
+            'mae_linear_pct': ens_1d['mae_linear'] * 100.0,
+            'hit_rate_linear': ens_1d['hit_rate_linear'],
+            'beats_linear': ens_1d['beats_linear'],
+            'feature_importance': ens_1d.get('feature_importance', []),
             'mape': mape,
             'mape_no_change': mape_no_change,
             'n_test': n_test,

@@ -569,9 +569,21 @@
               </div>
 
               <!-- Ensemble Specification Strip -->
-              <div style="font-size: 11px; color: var(--text-muted); padding-top: 10px; border-top: 1px solid var(--border-subtle);">
-                Architecture: <b style="color: var(--purple-vibrant);">RandomForest + ExtraTrees + Huber GradientBoosting + Ridge</b> evaluated via 5-fold walk-forward <code>TimeSeriesSplit</code> (<code>gap=max(horizon, 5)</code>). Intervals use empirical [2.5%, 97.5%] OOS residual quantiles.
+              <div style="font-size: 11px; color: var(--text-muted); padding-top: 10px; border-top: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: 4px;">
+                <div id="linearCompareText" style="font-weight: 600; color: var(--text-secondary);">vs Linear Regression: --</div>
+                <div>Architecture: <b style="color: var(--purple-vibrant);">RandomForest + ExtraTrees + HistGradientBoosting + Ridge</b> with NIFTY/S&amp;P, VIX &amp; Sector context, evaluated via walk-forward <code>TimeSeriesSplit</code> (<code>gap=max(horizon, 5)</code>).</div>
               </div>
+            </div>
+
+            <!-- Feature Importance Drivers Card -->
+            <div class="card" style="margin-top: 16px;">
+              <div class="card-header-row" style="margin-bottom: 12px;">
+                <div class="card-title-group">
+                  <h3 class="card-title">What Drove This Forecast (Feature Importance)</h3>
+                  <p class="card-subtitle">Top weighted technical and market-context signals from the live ensemble</p>
+                </div>
+              </div>
+              <div id="featureImportanceList" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px;"></div>
             </div>
 
             <!-- Model vs Actual Backtest Chart -->
